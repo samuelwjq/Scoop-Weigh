@@ -1,0 +1,2295 @@
+<!doctype html><html><head><meta charset=utf8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><style>:root{color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}html{scroll-padding-top:env(safe-area-inset-top,0px)}body{margin:0;padding:0;font:14px -apple-system,BlinkMacSystemFont,sans-serif;background:#fff;color:#000}img{max-width:100%}[hidden]:not([hidden=until-found i]){display:none!important}</style></head><body>
+<title>Scoop &amp; Weigh</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<!--
+  SCOOP & WEIGH: a pay-by-weight frozen yoghurt shop that teaches graphs
+  as a relationship between two variables (weight and price).
+
+  STRUCTURE
+  - One self-contained file: HTML, CSS, JS and all art (inline SVG).
+    No libraries, fonts, images or network requests. No sound. No storage.
+  - Script sections, in order: state, rules, graph, shop, graphScreen,
+    practice, ui (navigation and start-up), debug.
+  - A single state object S. Internal units are integer grams and cents.
+    fmtKg(g) -> "0.412 kg", fmtPrice(c) -> "$11.24".
+  - Price rule per visit: price = base + rate x weight (net weight only;
+    every cup weighs 0.012 kg and the scale tares it automatically).
+    The price appears on the cash register display only after Reveal price.
+    The equation is shown to students only in the Step 2 walkthrough (and in #debug). Base and rate are random each visit and are never
+    shown to students. Add #debug to the URL to see and force them.
+
+  DEPLOY TO GITHUB PAGES
+  1. Create a GitHub repository and upload this file as index.html in the
+     repository root (Add file > Upload files, then Commit).
+  2. Settings > Pages > Build and deployment > Source: "Deploy from a branch".
+     Branch: main, folder: / (root). Save.
+  3. After a minute or two the widget is live at
+     https://<your-user-name>.github.io/<repository-name>/
+  The file also works when opened straight from disk.
+-->
+<style>
+:root{
+  --c-weight:#0B7285; --c-price:#C93466;
+  --berry:#E84A7F; --berry-dark:#C93466; --berry-tint:#FDE3EC;
+  --mint:#7FD8BE; --mint-dark:#4FB89A; --mint-tint:#E3F7F0;
+  --cream:#FFF6EC; --navy:#2B2D42; --white:#FFFFFF;
+  --ok:#2E9E6B; --ok-tint:#E2F4EB; --warn:#C77700; --warn-tint:#FFF0D9;
+  --steel:#C9D3DD; --shadow:0 4px 0 var(--navy);
+  --font:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,"Roboto Mono",monospace;
+  color-scheme:light;
+}
+*{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+body{margin:0;background:var(--cream);color:var(--navy);font:16px/1.4 var(--font);overflow-x:hidden}
+#app{max-width:1400px;margin:0 auto;padding-block:8px 32px;
+  padding-left:max(16px, env(safe-area-inset-left, 0px));padding-right:max(16px, env(safe-area-inset-right, 0px))}
+h1,h2,h3{margin:0;line-height:1.15;text-wrap:balance}
+p{margin:0}
+button{font:inherit;color:inherit}
+[hidden]{display:none!important}
+.sr-only{position:absolute!important;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
+:focus{outline:none}
+:focus-visible{outline:3px solid var(--berry);outline-offset:3px}
+html{scrollbar-gutter:stable}
+#vhProbe{position:fixed;left:0;top:0;width:0;height:100svh;visibility:hidden;pointer-events:none}
+
+/* ---------- buttons ---------- */
+.btn{min-height:48px;min-width:48px;padding:10px 22px;border-radius:999px;border:3px solid var(--navy);
+  background:var(--white);color:var(--navy);font-weight:800;font-size:1.2rem;cursor:pointer;
+  box-shadow:var(--shadow);transition:transform .08s, box-shadow .08s;touch-action:manipulation}
+.btn:active{transform:translateY(3px);box-shadow:0 1px 0 var(--navy)}
+.btn.primary{background:var(--berry);color:var(--white)}
+.btn[aria-disabled="true"]{opacity:.5;filter:grayscale(.6);cursor:not-allowed}
+.btn.small{font-size:1rem;padding:8px 16px}
+
+/* ---------- top bar ---------- */
+.topbar{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px 16px;margin-bottom:10px}
+.steps{display:flex;gap:6px;list-style:none;margin:0;padding:0;flex-wrap:wrap}
+.step{min-height:44px;min-width:44px;padding:6px 14px;border-radius:999px;border:2px solid var(--navy);background:var(--white);
+  font-weight:700;font-size:16px;cursor:pointer;display:flex;align-items:center;gap:6px}
+.step .num{display:inline-grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--mint-tint);border:2px solid var(--navy);font-size:14px;line-height:1}
+.step[aria-current="step"]{background:var(--berry);color:var(--white)}
+.step[aria-current="step"] .num{background:var(--white);color:var(--navy)}
+.step:disabled{opacity:.45;cursor:not-allowed}
+.cupcount{font-weight:800;font-size:16px;background:var(--white);border:2px solid var(--navy);border-radius:999px;padding:8px 14px;font-variant-numeric:tabular-nums}
+
+/* ---------- title and end cards ---------- */
+.card-screen{min-height:calc(100dvh - 60px);display:grid;place-items:center;padding-block:16px}
+.hero-card{background:var(--white);border:4px solid var(--navy);border-radius:32px;box-shadow:0 8px 0 var(--navy);
+  padding:28px 24px;max-width:560px;width:100%;text-align:center;display:grid;gap:16px;justify-items:center}
+.logo{font-size:clamp(2.2rem,8vw,3.4rem);font-weight:900;letter-spacing:-.01em;color:var(--navy)}
+.logo .amp{color:var(--berry)}
+.hero-card p{font-size:1.15rem;max-width:34ch}
+#scr-title .hero-card{max-width:600px}
+#scr-title .hero-card p{max-width:44ch}
+.summary{display:flex;gap:12px;flex-wrap:wrap;justify-content:center}
+.summary div{background:var(--mint-tint);border:2px solid var(--navy);border-radius:16px;padding:10px 16px;min-width:150px}
+.summary b{display:block;font-size:1.8rem;font-variant-numeric:tabular-nums}
+
+/* ---------- shop ---------- */
+.shop{user-select:none;-webkit-user-select:none}
+.tubs-wrap{display:flex;align-items:center;gap:6px;background:var(--mint);border:3px solid var(--navy);border-radius:22px;padding:6px}
+.scrollbtn{flex:0 0 44px;height:44px;border-radius:50%;border:3px solid var(--navy);background:var(--white);font-size:18px;font-weight:900;cursor:pointer;display:grid;place-items:center;padding:0}
+.tubs{flex:1;min-width:0;overflow:hidden;overflow:clip;padding:4px 2px;touch-action:pan-y;cursor:grab;
+  -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 14px,#000 calc(100% - 14px),transparent 100%);
+          mask-image:linear-gradient(90deg,transparent 0,#000 14px,#000 calc(100% - 14px),transparent 100%)}
+.track{display:flex;gap:8px;width:max-content;will-change:transform}
+.tub{flex:0 0 112px;width:112px;min-height:104px;border:3px solid var(--navy);border-radius:18px;background:var(--white);
+  display:flex;flex-direction:column;align-items:center;justify-content:flex-start;gap:2px;padding:4px 4px 6px;font-size:16px;line-height:1.1;font-weight:700;cursor:pointer;touch-action:pan-y}
+.tub.jug{background:#FFF1D6}
+.tub span{max-width:100%}
+.tub span.long{font-size:13px;letter-spacing:-.01em}
+.tub svg{width:72px;height:50px;flex:0 0 auto}
+.tub[aria-disabled="true"]{opacity:.5;filter:grayscale(.7)}
+.tub.picked{background:var(--berry-tint);border-color:var(--berry);box-shadow:0 0 0 3px var(--berry)}
+.shop-main{display:grid;gap:16px;margin-top:12px}
+.counter-col{min-width:0;display:grid;gap:10px;justify-items:center}
+.stage{position:relative;width:min(100%, calc((100dvh - 390px) * 1.05));min-width:min(100%, 280px);max-width:100%;aspect-ratio:420/400;
+  background:linear-gradient(#FFFFFF00 0 84%, #F6E3CC 84% 100%);border-radius:24px}
+.stage > svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.ov{position:absolute}
+#cupStack{left:1.9%;top:56.5%;width:20%;height:24%;min-width:48px;min-height:48px;background:transparent;border:3px solid transparent;border-radius:16px;cursor:pointer;touch-action:manipulation}
+#cupStack:hover:not([aria-disabled="true"]){border-color:var(--berry)}
+#cupStack.invite{border-color:var(--berry);border-style:dashed;animation:pulse 1.4s infinite}
+.lever{left:79.5%;top:3%;width:19%;height:28%;min-width:52px;min-height:72px;background:transparent;border:0;border-radius:16px;padding:0;cursor:pointer;
+  display:flex;flex-direction:column;align-items:flex-start;touch-action:none;-webkit-touch-callout:none;user-select:none}
+.lever svg{width:100%;flex:1;min-height:0}
+.lever span{font-weight:800;font-size:16px;background:var(--white);border:2px solid var(--navy);border-radius:10px;padding:1px 8px;margin-left:2%}
+.lever .stick{transform-origin:22px 50px;transition:transform .12s}
+.lever.down .stick{transform:rotate(62deg)}
+.lever[aria-disabled="true"]{opacity:.5;filter:grayscale(.8);cursor:not-allowed}
+.lever.invite span{background:var(--berry);color:var(--white);animation:pulse 1.4s infinite}
+.cuphit{left:33.3%;top:37.5%;width:33.4%;height:43%;background:transparent;border:3px dashed transparent;border-radius:18px;cursor:pointer;touch-action:none}
+.cuphit.target{border-color:var(--berry);background:#E84A7F14}
+.bubble{left:1.5%;top:30%;max-width:47%;background:var(--white);border:3px solid var(--navy);border-radius:14px;padding:6px 10px;font-weight:800;font-size:16px;z-index:6;box-shadow:0 3px 0 var(--navy);pointer-events:none;animation:pop .25s ease-out}
+.bubble.ok{border-color:var(--ok)}
+.pricetag{right:1%;top:48%;background:var(--berry);color:var(--white);border:3px solid var(--navy);border-radius:14px;padding:4px 12px 6px;text-align:center;z-index:4;box-shadow:0 3px 0 var(--navy);animation:pop .35s cubic-bezier(.3,1.6,.5,1)}
+.pricetag small{display:block;font-size:16px;font-weight:700}
+.pricetag b{display:block;font-size:clamp(1.35rem,3.2vw,2rem);font-weight:900;font-variant-numeric:tabular-nums;line-height:1.1}
+.held{left:40%;top:22%;width:20%;z-index:5;pointer-events:none;animation:bob 1.2s ease-in-out infinite}
+.held svg{width:100%;height:auto;display:block}
+#follow{position:fixed;left:0;top:0;width:26px;height:26px;pointer-events:none;z-index:50}
+.instr{display:flex;gap:12px;align-items:flex-start;background:rgba(255,214,10,.32);border:3px solid var(--navy);border-radius:16px;padding:10px 14px;margin-bottom:12px;font-weight:800;font-size:1.15rem;line-height:1.3;color:var(--navy)}
+#scr-practice .instr{min-height:calc(2.6em + 26px)}
+#scr-graph .instr{min-height:calc(3.9em + 26px)}
+.instr p{white-space:pre-line}
+.instr > svg{flex:0 0 28px;width:28px;height:28px;margin-top:1px}
+.instr .qtext{font-size:1.25rem}
+.instr .qhelp{font-weight:600;margin-top:4px}
+.result{font-size:1.15rem;font-weight:700;text-align:center;min-height:1.5em;max-width:40ch;display:grid;place-items:center;gap:4px}
+.result .hint{display:block;font-size:16px;font-weight:600;color:var(--navy);background:var(--warn-tint);border:2px solid var(--warn);border-radius:10px;padding:2px 10px;margin-top:4px}
+.actions{display:flex;flex-wrap:wrap;gap:10px;justify-content:center}
+.side{min-width:0}
+.panel-toggle{width:100%;min-height:48px;border:3px solid var(--navy);border-radius:16px;background:var(--white);font-weight:800;font-size:1.05rem;cursor:pointer}
+.side-panel{background:var(--white);border:3px solid var(--navy);border-radius:22px;padding:12px;display:grid;gap:10px;margin-top:10px}
+.side-panel h2{font-size:1.05rem}
+.receipt{width:100%;border-collapse:collapse;font-size:16px;font-variant-numeric:tabular-nums}
+.receipt th,.receipt td{padding:5px 6px;border-bottom:2px dashed #D9D2C6;text-align:right}
+.receipt th:first-child,.receipt td:first-child{text-align:left}
+.receipt thead th{font-weight:700;border-bottom:2px solid var(--navy)}
+.receipt tr.new td{animation:flash 1.2s}
+.empty-note{font-size:16px;opacity:.8}
+
+/* tongs cursor (fine pointers only); the value is set from script */
+@media (pointer:fine){
+  .shop .tubs-wrap,.shop .tubs-wrap *,.shop .stage,.shop .stage *{cursor:var(--tongs-open, pointer)}
+  .shop .tubs{cursor:grab}
+  .shop.holding .tubs-wrap,.shop.holding .tubs-wrap *,.shop.holding .stage,.shop.holding .stage *{cursor:var(--tongs-closed, grabbing)}
+  .shop .scrollbtn{cursor:pointer}
+}
+
+/* ---------- graph ---------- */
+.graph-host{width:100%;min-width:0}
+svg.graph{display:block;margin:0 auto;max-width:100%;background:var(--white);border-radius:12px;font-family:var(--font);font-variant-numeric:tabular-nums}
+svg.graph text{fill:var(--navy);font-size:16px}
+svg.graph .pt{cursor:pointer}
+svg.graph .pt:focus-visible .dot{stroke:var(--navy);stroke-width:3}
+svg.graph .pt:focus{outline:none}
+svg.graph .plothit:focus-visible{outline:none;stroke:var(--berry);stroke-width:3}
+svg.graph.practice{touch-action:none}
+.drop{animation:dropin .55s cubic-bezier(.3,1.5,.6,1)}
+.land{animation:land .28s ease-out}
+.panel-title{font-size:1.3rem}
+.gintro{font-weight:700;font-size:1.05rem}
+.gstep{background:var(--mint-tint);border:2px solid var(--navy);border-radius:14px;padding:10px 14px;display:grid;gap:6px}
+.gstep h3{font-size:1.15rem}
+.gstep-count{font-size:16px;font-weight:700}
+.gbody{display:grid;gap:8px;font-size:16px;line-height:1.4}
+.eq{font-size:1.5rem;font-weight:900;letter-spacing:.02em;background:var(--white);border:2px solid var(--navy);border-radius:12px;padding:6px 12px;text-align:center;font-variant-numeric:tabular-nums}
+.probe{font-weight:800;font-size:1.1rem;background:var(--white);border:2px solid var(--berry);border-radius:12px;padding:6px 12px;font-variant-numeric:tabular-nums}
+.deny{animation:shake .4s}
+.tw{color:var(--c-weight);font-weight:800}
+.tp{color:var(--c-price);font-weight:800}
+.tb{font-weight:800}
+svg.graph text.ax-w{fill:var(--c-weight);font-weight:800}
+svg.graph text.ax-p{fill:var(--c-price);font-weight:800}
+.probe{display:grid;gap:2px;font-size:1rem}
+.tw,.tp{white-space:nowrap}
+.probe .pl{display:block}
+#tubs:active{cursor:grabbing}
+.qintro{font-weight:700;font-size:1rem;margin-bottom:6px;padding-bottom:6px;border-bottom:2px dashed #2B2D4255}
+.hero-card.wide{max-width:640px}
+#scr-summary,#scr-welcome{min-height:0}
+.hero-card p.eq{max-width:none}
+.logo.small{font-size:clamp(1.8rem,6vw,2.6rem)}
+.flow{list-style:none;margin:0;padding:0;display:grid;gap:10px;text-align:left;width:100%}
+.flow li{display:flex;gap:12px;align-items:flex-start;background:var(--mint-tint);border:2px solid var(--navy);border-radius:16px;padding:10px 14px}
+.flow .fnum{flex:0 0 32px;height:32px;border-radius:50%;background:var(--berry);color:var(--white);display:grid;place-items:center;font-weight:900;border:2px solid var(--navy)}
+.flow b{display:block;font-size:1.1rem}
+.flow span{font-size:1rem}
+.rc-wrap{filter:drop-shadow(0 6px 8px #2B2D4233);width:100%;max-width:440px}
+.rc{background:#FFFEF8;color:var(--navy);font-family:var(--mono);padding:22px 22px 34px;display:grid;gap:8px;
+  -webkit-mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/16px 100%;
+          mask:conic-gradient(from -45deg at bottom,#0000,#000 1deg 89deg,#0000 90deg) 50%/16px 100%;
+  border-top:6px solid var(--berry)}
+.rc .btn{justify-self:center;margin-top:10px}
+.rc-shop{text-align:center;font-weight:800;letter-spacing:.08em;text-transform:uppercase;font-size:1rem}
+.rc-title{text-align:center;font-size:1.9rem;font-weight:900;letter-spacing:.06em;text-transform:uppercase}
+.rc-lead{text-align:center;font-size:1rem}
+.rc-hr{border:0;border-top:2px dashed #2B2D4299;margin:6px 0;width:100%}
+.rc-h{font-size:1rem;font-weight:800;letter-spacing:.06em;text-transform:uppercase}
+.rc-rows{display:grid;gap:2px}
+.rc-row{display:flex;justify-content:space-between;gap:12px;font-size:1rem;font-variant-numeric:tabular-nums}
+.rc-row b{font-size:1.1rem}
+.rc-rows .rc-row span:nth-child(2){margin-left:auto}
+.rc-rule{font-weight:800;font-size:1.15rem;text-align:center}
+.rc-objs{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.rc-objs li{display:flex;gap:10px;align-items:flex-start;font-size:1rem;line-height:1.35}
+.rc-tick{color:var(--ok);font-weight:900}
+.rc-bar{height:38px;margin:8px 8px 0;background:repeating-linear-gradient(90deg,#2B2D42 0 2px,#0000 2px 5px,#2B2D42 5px 6px,#0000 6px 10px,#2B2D42 10px 13px,#0000 13px 15px)}
+.objs{text-align:left;width:100%;display:grid;gap:8px}
+.objs h2{font-size:1.15rem}
+.objs ul{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.objs li{display:flex;gap:10px;align-items:flex-start;background:var(--white);border:2px solid var(--navy);border-radius:14px;padding:10px 12px;font-size:1.05rem;font-weight:600;line-height:1.35}
+.objs li svg{flex:0 0 26px;width:26px;height:26px;margin-top:1px}
+#sauceStream{pointer-events:none}
+@keyframes shake{0%,100%{transform:translateX(0)}15%{transform:translateX(-8px)}30%{transform:translateX(8px)}45%{transform:translateX(-6px)}60%{transform:translateX(6px)}75%{transform:translateX(-3px)}90%{transform:translateX(3px)}}
+.graph-wrap{background:var(--white);border:3px solid var(--navy);border-radius:22px;padding:10px;min-width:0}
+
+/* ---------- graph screen ---------- */
+.two-col{display:grid;gap:16px}
+.panel{background:var(--white);border:3px solid var(--navy);border-radius:22px;padding:16px;display:grid;gap:12px;align-content:start}
+.panel h1{font-size:1.5rem}
+.lead{font-size:1.15rem;font-weight:700}
+.captions{margin:0;padding:0;list-style:none;display:grid;gap:8px}
+.captions li{background:var(--mint-tint);border:2px solid var(--navy);border-radius:14px;padding:8px 12px;font-weight:700;animation:pop .35s ease-out both}
+.captions li:nth-child(2){animation-delay:.25s}
+.captions li:nth-child(3){animation-delay:.5s}
+
+/* ---------- practice ---------- */
+.tasks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.task{min-height:56px;border:3px solid var(--navy);border-radius:16px;background:var(--white);font-weight:800;font-size:16px;cursor:pointer;padding:6px 8px;line-height:1.15}
+.task[aria-pressed="true"]{background:var(--berry);color:var(--white);box-shadow:var(--shadow)}
+.qtext{font-size:1.25rem;font-weight:800}
+.qhelp{font-size:16px}
+.answer-row{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center}
+.field{display:flex;align-items:center;gap:6px;font-weight:700;font-size:16px}
+.field .box{display:flex;align-items:center;border:3px solid var(--navy);border-radius:12px;background:var(--white);padding:0 10px;min-height:48px}
+.field input{width:5.2em;border:0;font:inherit;font-size:1.25rem;font-weight:800;font-variant-numeric:tabular-nums;padding:6px 2px;background:transparent;color:var(--navy);min-height:44px}
+.field input:focus{outline:none}
+.field .box:focus-within{outline:3px solid var(--berry);outline-offset:2px}
+.field input:disabled{opacity:1;-webkit-text-fill-color:var(--navy)}
+.fb{border:3px solid var(--navy);border-radius:14px;padding:10px 12px;font-weight:700;font-size:16px;display:flex;gap:10px;align-items:flex-start}
+.fb .ic{flex:0 0 28px;height:28px;border-radius:50%;display:grid;place-items:center;color:var(--white);font-weight:900}
+.fb.ok{background:var(--ok-tint);border-color:var(--ok)} .fb.ok .ic{background:var(--ok)}
+.fb.warn{background:var(--warn-tint);border-color:var(--warn)} .fb.warn .ic{background:var(--warn)}
+.fb.info{background:var(--mint-tint)} .fb.info .ic{background:var(--navy)}
+.score{font-weight:800;font-variant-numeric:tabular-nums;display:flex;gap:12px;flex-wrap:wrap}
+.score span{background:var(--mint-tint);border:2px solid var(--navy);border-radius:999px;padding:4px 12px}
+
+/* ---------- layouts ---------- */
+@media (max-width:399.98px){ .step .num{display:none} .step{padding:6px 12px} }
+@media (min-width:768px){
+  .shop-main{grid-template-columns:minmax(0,1fr) clamp(290px,34vw,420px);align-items:start}
+  .panel-toggle{display:none}
+  .side-panel{display:grid!important;margin-top:0}
+}
+@media (min-width:900px){
+  .two-col{grid-template-columns:minmax(0,1fr) 320px;align-items:start}
+  .two-col.prac{grid-template-columns:minmax(0,1fr) 360px}
+}
+
+/* ---------- motion ---------- */
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 #E84A7F66}50%{box-shadow:0 0 0 8px #E84A7F00}}
+@keyframes pop{0%{transform:scale(.6);opacity:0}100%{transform:scale(1);opacity:1}}
+@keyframes bob{0%,100%{transform:translateY(0)}50%{transform:translateY(-6px)}}
+@keyframes dropin{0%{transform:translateY(-46px);opacity:0}60%{transform:translateY(0);opacity:1}78%{transform:translateY(-7px)}100%{transform:translateY(0)}}
+@keyframes land{0%{transform:translateY(-6px) scaleY(1.05)}60%{transform:translateY(1px) scaleY(.88)}100%{transform:none}}
+@keyframes flash{0%{background:var(--berry-tint)}100%{background:transparent}}
+#cupG{transition:transform .45s ease-in-out}
+#regDrawer{transition:transform .25s ease-out}
+#regDrawer.open{transform:translate(0px,9px)}
+#regBurst.ding{animation:ding .6s ease-out}
+@keyframes ding{0%{opacity:0;transform:scale(.8)}30%{opacity:1}100%{opacity:0;transform:scale(1.1)}}
+#regBurst{transform-origin:360px 160px}
+#cupG.notrans{transition:none}
+#cupG.away-left{transform:translate(-150px,0)}
+#cupG.away-right{transform:translate(300px,0)}
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+}
+
+/* ---------- debug ---------- */
+.debug{position:fixed;right:8px;bottom:8px;z-index:100;background:#FFFDE7;border:3px solid var(--navy);border-radius:12px;padding:10px;width:min(360px,calc(100vw - 16px));max-height:70vh;overflow:auto;font-size:14px;display:grid;gap:6px}
+.debug pre{white-space:pre-wrap;margin:0;font:13px/1.35 var(--mono)}
+.debug input,.debug select{font:inherit;width:5em}
+.debug button{font:inherit;padding:4px 8px;border:2px solid var(--navy);border-radius:8px;background:#fff;cursor:pointer}
+</style>
+
+<div id="app">
+  <header id="topbar" class="topbar" hidden>
+    <nav data-ta="aria-label:topbar.aria">
+      <ol class="steps">
+        <li><button class="step" data-go="shop" type="button"><span class="num">1</span><span data-t="step.shop"></span></button></li>
+        <li><button class="step" data-go="graph" type="button"><span class="num">2</span><span data-t="step.graph"></span></button></li>
+        <li><button class="step" data-go="practice" type="button"><span class="num">3</span><span data-t="step.practice"></span></button></li>
+        <li><button class="step" data-go="summary" type="button"><span class="num">4</span><span data-t="step.summary"></span></button></li>
+      </ol>
+    </nav>
+    <div id="cupCount" class="cupcount"></div>
+  </header>
+
+  <main>
+    <!-- ========== TITLE ========== -->
+    <section id="scr-title" class="card-screen" aria-labelledby="titleH">
+      <div class="hero-card">
+        <svg viewBox="0 0 200 170" width="190" height="162" aria-hidden="true">
+          <ellipse cx="100" cy="160" rx="62" ry="7" fill="#2B2D4222"/>
+          <path d="M62 58 C58 30 92 18 100 34 C108 14 146 28 138 58 Z" fill="#FFFDF5" stroke="#2B2D42" stroke-width="5" stroke-linejoin="round"/>
+          <path d="M74 44 q26 -12 52 0" fill="none" stroke="#E6D9C4" stroke-width="4" stroke-linecap="round"/>
+          <path d="M46 60 H154 L140 152 Q139 157 134 157 H66 Q61 157 60 152 Z" fill="#7FD8BE" stroke="#2B2D42" stroke-width="5" stroke-linejoin="round"/>
+          <path d="M48 74 H152" stroke="#2B2D42" stroke-width="4"/>
+          <path d="M70 100 l8 -6 l8 6 l8 -6 l8 6 l8 -6 l8 6 l8 -6 l8 6" fill="none" stroke="#FFF6EC" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+          <g transform="translate(86 34)"><path d="M0 6 C-7 1 -6 -5 0 -4 C6 -5 7 1 0 6Z" fill="#E5383B" stroke="#2B2D42" stroke-width="2" transform="scale(1.7)"/></g>
+          <g transform="translate(118 40)"><circle r="7" fill="#4357AD" stroke="#2B2D42" stroke-width="3"/></g>
+          <g transform="translate(104 24) rotate(18)"><rect x="-8" y="-7" width="16" height="14" rx="5" fill="#FFD6E5" stroke="#2B2D42" stroke-width="3"/></g>
+          <g transform="translate(166 40)"><path d="M-8 0 h16 M0 -8 v16" stroke="#E84A7F" stroke-width="4" stroke-linecap="round"/></g>
+          <g transform="translate(30 88)"><path d="M-6 0 h12 M0 -6 v12" stroke="#7FD8BE" stroke-width="4" stroke-linecap="round"/></g>
+        </svg>
+        <h1 id="titleH" class="logo" tabindex="-1">Scoop <span class="amp">&amp;</span> Weigh</h1>
+        <p data-t="title.tagline"></p>
+        <button id="startBtn" class="btn primary" type="button" data-t="title.start"></button>
+      </div>
+    </section>
+
+    <!-- ========== WELCOME ========== -->
+    <section id="scr-welcome" class="card-screen" aria-labelledby="welcomeH" hidden>
+      <div class="hero-card wide">
+        <h1 id="welcomeH" class="logo small" tabindex="-1" data-t="welcome.heading"></h1>
+        <p data-t="welcome.lead"></p>
+        <ol class="flow">
+          <li><span class="fnum">1</span><div><b data-t="welcome.s1.h"></b><span data-t="welcome.s1"></span></div></li>
+          <li><span class="fnum">2</span><div><b data-t="welcome.s2.h"></b><span data-t="welcome.s2"></span></div></li>
+          <li><span class="fnum">3</span><div><b data-t="welcome.s3.h"></b><span data-t="welcome.s3"></span></div></li>
+          <li><span class="fnum">4</span><div><b data-t="welcome.s4.h"></b><span data-t="welcome.s4"></span></div></li>
+        </ol>
+        <button id="welcomeBtn" class="btn primary" type="button" data-t="welcome.go"></button>
+      </div>
+    </section>
+
+    <!-- ========== SHOP ========== -->
+    <section id="scr-shop" class="shop" aria-labelledby="shopH" hidden>
+      <h1 id="shopH" class="sr-only" tabindex="-1">Shop</h1>
+      <div class="instr" aria-live="polite"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11" fill="#2B2D42"/><path d="M7 12h9m-3.5-4 4 4-4 4" fill="none" stroke="#FFD60A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><p id="shopInstr"></p></div>
+      <div class="tubs-wrap">
+        <button id="tubsL" class="scrollbtn" type="button" data-ta="aria-label:tubs.left">&#9664;</button>
+        <div id="tubs" class="tubs" role="group" data-ta="aria-label:tubs.aria"><div id="tubTrack" class="track"></div></div>
+        <button id="tubsR" class="scrollbtn" type="button" data-ta="aria-label:tubs.right">&#9654;</button>
+      </div>
+      <div class="shop-main">
+        <div class="counter-col">
+          <div id="stage" class="stage">
+            <svg viewBox="0 0 420 400" aria-hidden="true" focusable="false">
+              <defs>
+                <clipPath id="cupClip"><path d="M157 260 L263 260 L251 312 L169 312 Z"/></clipPath>
+                <clipPath id="cupClipUp"><path d="M150.9 240 L269.1 240 L251 312 L169 312 Z"/></clipPath>
+              </defs>
+              <!-- machine -->
+              <rect x="120" y="6" width="210" height="110" rx="24" fill="#7FD8BE" stroke="#2B2D42" stroke-width="4"/>
+              <rect x="132" y="18" width="186" height="44" rx="14" fill="#FFF6EC" stroke="#2B2D42" stroke-width="3"/>
+              <text x="225" y="48" text-anchor="middle" textLength="168" lengthAdjust="spacingAndGlyphs" font-size="24" font-weight="900" fill="#2B2D42" font-family="system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" data-t="label.machine">Scoop &amp; Weigh</text>
+              <circle cx="150" cy="88" r="8" fill="#E84A7F" stroke="#2B2D42" stroke-width="3"/>
+              <circle cx="174" cy="88" r="8" fill="#FFFDF5" stroke="#2B2D42" stroke-width="3"/>
+              <path d="M262 84 q12 -10 24 0 q12 10 24 0" fill="none" stroke="#2B2D42" stroke-width="3" stroke-linecap="round"/>
+              <g id="nozzle">
+                <path d="M196 114 h28 v12 q0 10 -10 10 h-8 q-10 0 -10 -10 z" fill="#FFFFFF" stroke="#2B2D42" stroke-width="4" stroke-linejoin="round"/>
+                <rect id="stream" x="203" y="132" width="14" height="10" rx="7" fill="#FFFDF5" stroke="#2B2D42" stroke-width="2.5" visibility="hidden"/>
+              </g>
+              <!-- cup stack -->
+              <g id="stackArt">
+                <path d="M14 256 H86 L78 316 H22 Z" fill="#FFFFFF" stroke="#2B2D42" stroke-width="3.5" stroke-linejoin="round"/>
+                <path d="M14 236 H86 L85 244 H15 Z" fill="#7FD8BE" stroke="#2B2D42" stroke-width="3.5" stroke-linejoin="round"/>
+                <path d="M14 246 H86 L85 254 H15 Z" fill="#7FD8BE" stroke="#2B2D42" stroke-width="3.5" stroke-linejoin="round"/>
+                <path d="M14 256 H86 L85 264 H15 Z" fill="#7FD8BE" stroke="#2B2D42" stroke-width="3.5" stroke-linejoin="round"/>
+              </g>
+              <text x="50" y="346" text-anchor="middle" font-size="24" font-weight="800" fill="#2B2D42" font-family="system-ui,-apple-system,'Segoe UI',Roboto,sans-serif" data-t="label.cups">Cups</text>
+              <!-- cash register (shows the price only after Reveal price) -->
+              <g id="register">
+                <rect x="352" y="196" width="16" height="34" fill="#2B2D42"/>
+                <rect x="306" y="150" width="108" height="50" rx="9" fill="#2B2D42"/>
+                <rect id="regScreen" x="313" y="157" width="94" height="36" rx="5" fill="#16352B"/>
+                <text id="regText" x="360" y="184" text-anchor="middle" font-size="25" font-weight="800" fill="#7CFFB2" font-family="ui-monospace,'SF Mono',Menlo,Consolas,monospace">$--.--</text>
+                <g id="regDrawer"><rect x="300" y="282" width="118" height="20" rx="4" fill="#C9D3DD" stroke="#2B2D42" stroke-width="3"/><rect x="348" y="289" width="22" height="6" rx="3" fill="#2B2D42"/></g>
+                <path d="M304 228 H416 L414 286 H306 Z" fill="#E84A7F" stroke="#2B2D42" stroke-width="3.5" stroke-linejoin="round"/>
+                <g fill="#FFF6EC" stroke="#2B2D42" stroke-width="2">
+                  <rect x="314" y="236" width="18" height="11" rx="3"/><rect x="337" y="236" width="18" height="11" rx="3"/><rect x="360" y="236" width="18" height="11" rx="3"/>
+                  <rect x="314" y="252" width="18" height="11" rx="3"/><rect x="337" y="252" width="18" height="11" rx="3"/><rect x="360" y="252" width="18" height="11" rx="3"/>
+                  <rect x="314" y="268" width="18" height="11" rx="3"/><rect x="337" y="268" width="18" height="11" rx="3"/><rect x="360" y="268" width="18" height="11" rx="3"/>
+                  <rect x="384" y="236" width="22" height="43" rx="4" fill="#7FD8BE"/>
+                </g>
+                <g id="regBurst" stroke="#E9B100" stroke-width="4" stroke-linecap="round" opacity="0"><path d="M300 146 l-10 -10 M360 140 v-14 M420 146 l10 -10 M296 172 h-12"/></g>
+              </g>
+              <!-- scale -->
+              <rect x="198" y="322" width="24" height="12" fill="#2B2D42"/>
+              <path d="M110 332 L310 332 L330 394 L90 394 Z" fill="#FFFFFF" stroke="#2B2D42" stroke-width="4" stroke-linejoin="round"/>
+              <rect id="lcd" x="140" y="342" width="140" height="42" rx="8" fill="#D7F0E2" stroke="#2B2D42" stroke-width="3"/>
+              <text id="lcdText" x="210" y="371" text-anchor="middle" font-size="25" font-weight="800" fill="#2B2D42" font-family="ui-monospace,'SF Mono',Menlo,Consolas,monospace">0.000 kg</text>
+              <!-- cup on the scale -->
+              <g id="cupG" visibility="hidden">
+                <path d="M155 258 L265 258 L253 314 L167 314 Z" fill="#E4ECF2"/>
+                <g clip-path="url(#cupClip)">
+                  <path id="yog" d="" fill="#FFFCF5"/>
+                  <path id="yogTop" d="" fill="none" stroke="#C9B48E" stroke-width="3" stroke-linecap="round"/>
+                </g>
+                <g id="baseSauce" clip-path="url(#cupClipUp)"></g>
+                <path d="M155 258 L265 258 L253 314 L167 314 Z" fill="none" stroke="#2B2D42" stroke-width="4" stroke-linejoin="round"/>
+                <path d="M155 258 H265 L263.4 268 H156.6 Z" fill="#7FD8BE" stroke="#2B2D42" stroke-width="3.5" stroke-linejoin="round"/>
+                <g id="mound"></g>
+                <g id="topsG"></g>
+              </g>
+              <rect x="100" y="312" width="220" height="10" rx="5" fill="#C9D3DD" stroke="#2B2D42" stroke-width="3"/>
+              <g id="flyG"></g>
+              <g id="jug" visibility="hidden" style="transform:translate(232px,146px) rotate(-24deg);transition:transform .25s ease-out">
+                <g transform="translate(6 4)">
+                  <path d="M-6 -4 L2 0 L40 0 L40 46 Q40 54 32 54 L8 54 Q0 54 0 46 L0 6 Z" fill="#FFFFFF" stroke="#2B2D42" stroke-width="3.5" stroke-linejoin="round"/>
+                  <path d="M40 8 q16 4 12 20 q-2 8 -12 10" fill="none" stroke="#2B2D42" stroke-width="4" stroke-linecap="round"/>
+                  <rect id="jugLabel" x="4" y="22" width="32" height="18" rx="4" fill="#6B3F2A" stroke="#2B2D42" stroke-width="2.5"/>
+                  <path id="jugLabelHi" d="M9 28 h12" stroke="#9A6448" stroke-width="3" stroke-linecap="round"/>
+                </g>
+              </g>
+              <rect id="sauceStream" x="228" y="148" width="8" height="40" rx="4" fill="#6B3F2A" stroke="#2B2D42" stroke-width="2" visibility="hidden"/>
+            </svg>
+            <button id="cupStack" class="ov" type="button" data-ta="aria-label:stack.aria"></button>
+            <button id="lever" class="ov lever" type="button" data-ta="aria-label:lever.aria">
+              <svg viewBox="0 0 80 78" aria-hidden="true" focusable="false">
+                <rect x="0" y="36" width="28" height="28" rx="7" fill="#C9D3DD" stroke="#2B2D42" stroke-width="3"/>
+                <g class="stick"><rect x="17" y="12" width="10" height="40" rx="5" fill="#2B2D42"/><circle cx="22" cy="14" r="12" fill="#E84A7F" stroke="#2B2D42" stroke-width="3"/></g>
+                <circle cx="22" cy="50" r="6" fill="#FFFFFF" stroke="#2B2D42" stroke-width="3"/>
+              </svg>
+              <span aria-hidden="true" data-t="lever.hold"></span>
+            </button>
+            <button id="cupHit" class="ov cuphit" type="button" data-ta="aria-label:aria.cupHit" hidden></button>
+            <div id="held" class="ov held" hidden></div>
+            <div id="bubble" class="ov bubble" hidden></div>
+          </div>
+          <p id="result" class="result"></p>
+          <div class="actions">
+            <button id="primary" class="btn primary" type="button"></button>
+          </div>
+        </div>
+        <aside class="side" data-ta="aria-label:panel.aria">
+          <button id="panelToggle" class="panel-toggle" type="button" aria-expanded="false" aria-controls="sidePanel"></button>
+          <div id="sidePanel" class="side-panel" hidden>
+            <h2 data-t="panel.graph"></h2>
+            <div id="miniHost" class="graph-host"></div>
+            <h2 data-t="panel.receipt"></h2>
+            <table class="receipt">
+              <thead><tr><th scope="col" data-t="receipt.cup.h"></th><th scope="col" data-t="receipt.weight"></th><th scope="col" data-t="receipt.price"></th></tr></thead>
+              <tbody id="receiptBody"></tbody>
+            </table>
+          </div>
+        </aside>
+      </div>
+      <div id="follow" hidden></div>
+    </section>
+
+    <!-- ========== GRAPH ========== -->
+    <section id="scr-graph" aria-labelledby="graphH" hidden>
+      <h1 id="graphH" class="sr-only" tabindex="-1" data-t="graph.heading"></h1>
+      <div class="instr" aria-live="polite"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11" fill="#2B2D42"/><path d="M7 12h9m-3.5-4 4 4-4 4" fill="none" stroke="#FFD60A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><p id="graphPrompt"></p></div>
+      <div class="two-col">
+        <div class="graph-wrap"><div id="fullHost" class="graph-host"></div></div>
+        <div class="panel">
+          <h2 class="panel-title" data-t="g.panel.title"></h2>
+          <p class="gintro" data-t="g.intro"></p>
+          <div class="gstep">
+            <p class="gstep-count" id="gStepCount"></p>
+            <h3 id="gStepTitle"></h3>
+            <div id="gStepBody" class="gbody"></div>
+            <p id="gProbe" class="probe" hidden></p>
+          </div>
+          <div class="actions" style="justify-content:flex-start">
+            <button id="gBack" class="btn" type="button" data-t="g.btn.back"></button>
+            <button id="drawLineBtn" class="btn primary" type="button" data-t="g.btn.draw" hidden></button>
+            <button id="gNext" class="btn primary" type="button" data-t="g.btn.next"></button>
+            <button id="toPracticeBtn" class="btn primary" type="button" data-t="g.btn.practise" hidden></button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== PRACTICE ========== -->
+    <section id="scr-practice" aria-labelledby="pracH" hidden>
+      <h1 id="pracH" class="sr-only" tabindex="-1" data-t="practice.heading"></h1>
+      <div class="instr" aria-live="polite"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="11" fill="#2B2D42"/><path d="M7 12h9m-3.5-4 4 4-4 4" fill="none" stroke="#FFD60A" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/></svg><div><p id="qIntro" class="qintro" hidden></p><p id="qText" class="qtext"></p><p id="qHelp" class="qhelp"></p></div></div>
+      <div class="two-col prac">
+        <div class="graph-wrap"><div id="pracHost" class="graph-host"></div></div>
+        <div class="panel">
+          <div class="score"><span id="qNum"></span><span id="qCorrect">Correct: 0</span></div>
+          <div class="answer-row">
+            <label class="field" id="wField" for="ansW"><span class="tw" data-t="p.field.weight"></span>
+              <span class="box"><input id="ansW" type="text" inputmode="decimal" autocomplete="off" placeholder="0.000"><span aria-hidden="true">kg</span></span>
+            </label>
+            <label class="field" id="pField" for="ansP"><span class="tp" data-t="p.field.price"></span>
+              <span class="box"><span aria-hidden="true">$</span><input id="ansP" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00"></span>
+            </label>
+          </div>
+          <div class="actions" style="justify-content:flex-start">
+            <button id="checkBtn" class="btn primary" type="button" data-t="p.btn.check"></button>
+            <button id="nextQBtn" class="btn primary" type="button" hidden></button>
+            <button id="finishBtn" class="btn small" type="button" data-t="p.btn.finish"></button>
+          </div>
+          <div id="feedback" aria-live="polite"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== SUMMARY ========== -->
+    <section id="scr-summary" class="card-screen" aria-labelledby="sumH" hidden>
+      <div class="rc-wrap">
+        <div class="rc">
+          <p class="rc-shop" data-t="label.machine"></p>
+          <h1 id="sumH" class="rc-title" tabindex="-1" data-t="summary.heading"></h1>
+          <p class="rc-lead" data-t="summary.lead"></p>
+          <hr class="rc-hr">
+          <h2 class="rc-h" data-t="summary.items"></h2>
+          <div id="sumRows" class="rc-rows"></div>
+          <div class="rc-row"><span data-t="summary.cups"></span><b id="sumCups">0</b></div>
+          <div class="rc-row"><span data-t="summary.correct"></span><b id="sumCorrect">0</b></div>
+          <hr class="rc-hr">
+          <p id="sumRule" class="rc-rule"></p>
+          <hr class="rc-hr">
+          <h2 class="rc-h" data-t="summary.objHead"></h2>
+          <ul class="rc-objs">
+            <li><span class="rc-tick" aria-hidden="true">&#10003;</span><span data-t="summary.obj1"></span></li>
+            <li><span class="rc-tick" aria-hidden="true">&#10003;</span><span data-t="summary.obj2"></span></li>
+          </ul>
+          <div class="rc-bar" aria-hidden="true"></div>
+          <button id="sumBtn" class="btn primary" type="button" data-t="summary.btn"></button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ========== END ========== -->
+    <section id="scr-end" class="card-screen" aria-labelledby="endH" hidden>
+      <div class="hero-card">
+        <svg viewBox="0 0 200 150" width="170" height="128" aria-hidden="true">
+          <ellipse cx="100" cy="142" rx="64" ry="6" fill="#2B2D4222"/>
+          <rect x="48" y="96" width="104" height="44" rx="10" fill="#7FD8BE" stroke="#2B2D42" stroke-width="5"/>
+          <circle cx="100" cy="52" r="26" fill="#FFD9B8" stroke="#2B2D42" stroke-width="5"/>
+          <path d="M72 46 Q74 22 100 22 Q126 22 128 46 Q112 36 100 38 Q88 36 72 46Z" fill="#2B2D42"/>
+          <path d="M70 30 h60 l-6 -14 h-48 z" fill="#E84A7F" stroke="#2B2D42" stroke-width="4" stroke-linejoin="round"/>
+          <circle cx="90" cy="56" r="3.5" fill="#2B2D42"/><circle cx="110" cy="56" r="3.5" fill="#2B2D42"/>
+          <path d="M88 67 Q100 78 112 67" fill="none" stroke="#2B2D42" stroke-width="4" stroke-linecap="round"/>
+          <path d="M148 112 Q170 100 172 74" fill="none" stroke="#2B2D42" stroke-width="7" stroke-linecap="round"/>
+          <path d="M148 112 Q170 100 172 74" fill="none" stroke="#FFD9B8" stroke-width="3" stroke-linecap="round"/>
+        </svg>
+        <h1 id="endH" class="logo" style="font-size:clamp(1.6rem,6vw,2.4rem)" tabindex="-1" data-t="end.heading"></h1>
+        <p data-t="end.line"></p>
+        <button id="againBtn" class="btn primary" type="button" data-t="end.btn"></button>
+      </div>
+    </section>
+  </main>
+
+  <div id="sr" class="sr-only" aria-live="polite"></div>
+  <div id="vhProbe" aria-hidden="true"></div>
+
+  <div id="debug" class="debug" hidden>
+    <strong>Debug (#debug only)</strong>
+    <pre id="dbgRule"></pre>
+    <div>Force rule: base $<select id="dbgBase"><option>2.00</option><option>2.50</option><option>3.00</option><option>3.50</option><option>4.00</option></select>
+      rate <input id="dbgRate" type="number" min="15" max="30" step="1" value="20"> $/kg
+      <button id="dbgApply" type="button">Apply and restart</button></div>
+    <div>Set yoghurt on current cup (g): <input id="dbgYog" type="number" min="0" max="700" step="1" value="400"> <button id="dbgSetYog" type="button">Set</button></div>
+    <div><button id="dbgQuick" type="button">Add sample cups</button> <button id="dbgTest" type="button">Self-test 10 cups</button></div>
+    <pre id="dbgCur"></pre>
+    <pre id="dbgLog"></pre>
+  </div>
+</div>
+
+<script>
+'use strict';
+/* =====================================================================
+   TEXT: every word a student reads is in this block (edit the wording here).
+   {name} marks a value filled in by the widget. [w]weight[/w] shows in teal, [p]price[/p] in berry, [b]bold[/b] in bold.
+   ===================================================================== */
+const TXT = {
+  // ## Title screen
+  'title.tagline': 'Welcome to Scoop & Weigh! Grab your yoghurt, sauces and toppings and pay by its weight!\n\nLet\'s learn about how a line can be used to represent the relationship between the [p]price[/p] and [w]weight[/w].', // Title screen, under the shop name
+  'title.start': 'Start', // Title screen button
+
+  // ## Welcome slide
+  'welcome.heading': 'Welcome to Scoop & Weigh!', // Welcome slide, heading
+  'welcome.lead': 'Here is what you will do today.', // Welcome slide, line under the heading
+  'welcome.s1.h': 'Shop', // Welcome slide, step 1 title
+  'welcome.s1': 'Make 3 cups of yoghurt, with your toppings and sauces, and find out what each one costs.', // Welcome slide, step 1
+  'welcome.s2.h': 'Graph', // Welcome slide, step 2 title
+  'welcome.s2': 'See how a graph and a line can model the relationship between [w]weight[/w] and [p]price[/p].', // Welcome slide, step 2
+  'welcome.s3.h': 'Practice', // Welcome slide, step 3 title
+  'welcome.s3': 'Practise using the graph to predict.', // Welcome slide, step 3
+  'welcome.s4.h': 'Summary', // Welcome slide, step 4 title
+  'welcome.s4': 'Review what you have learned.', // Welcome slide, step 4
+  'welcome.go': 'Go to the shop!', // Welcome slide button
+
+  // ## Top bar and side panel
+  'topbar.aria': 'Progress', // Screen reader label for the step buttons
+  'step.shop': 'Shop', // Top bar, step 1
+  'step.graph': 'Graph', // Top bar, step 2
+  'step.practice': 'Practice', // Top bar, step 3
+  'step.summary': 'Summary', // Top bar, step 4
+  'cups.count': 'Cups: {n} of {max}', // Top bar, on the shop screen
+  'panel.aria': 'My graph and receipt', // Screen reader label for the side panel
+  'panel.show': 'Show my graph ▾', // Shop, narrow screens, button that opens the side panel
+  'panel.hide': 'Hide my graph ▴', // Shop, narrow screens, button that closes the side panel
+  'panel.graph': 'My graph', // Shop, side panel heading
+  'panel.receipt': 'Receipt', // Shop, side panel heading
+  'receipt.cup.h': 'Cup', // Receipt column heading
+  'receipt.cup': 'Cup {n}', // Receipt row label
+  'receipt.weight': 'Weight', // Receipt column heading
+  'receipt.price': 'Price', // Receipt column heading
+  'receipt.none': 'No cups yet.', // Receipt before the first cup
+
+  // ## Shop: instructions (yellow box)
+  'shop.in.empty': 'Grab a cup! (tap the stack of cups)', // Shop, before each cup
+  'shop.in.pour': 'Hold the lever to pour yoghurt. Take at least 0.100 kg.', // Shop, cup is ready and under 0.100 kg
+  'shop.in.add': 'Add toppings or sauce. Tap Done when your cup is ready.', // Shop, at least 0.100 kg and nothing picked up
+  'shop.in.holdTop': 'Tap over the cup to drop the toppings.', // Shop, after picking a topping
+  'shop.in.holdSauce': 'Press and hold on the cup to pour the sauce. Let go to stop.', // Shop, after picking a sauce jug
+  'shop.in.reveal': 'Tap Reveal price to see what this cup costs.', // Shop, after Done
+  'shop.in.revealed': 'See where your cup landed on the graph. Then tap Next cup.', // Shop, after Reveal price (cups 1 and 2)
+  'shop.full': "That's {max} cups! Tap See the graph.", // Shop, after the last cup
+  'shop.waitReady': 'Wait for the scale to show Ready.', // Shop, while the scale gets ready
+
+  // ## Shop: buttons and labels
+  'shop.btn.getCup': 'Get a cup', // Shop button, no cup on the scale
+  'shop.btn.done': 'Done', // Shop button, cup on the scale
+  'shop.btn.reveal': 'Reveal price', // Shop button, after Done
+  'shop.btn.next': 'Next cup', // Shop button, after Reveal price
+  'shop.btn.seeGraph': 'See the graph →', // Shop button, after the last cup
+  'shop.res.weighs': 'Your cup weighs {kg}.', // Shop, under the counter after Done
+  'shop.res.costs': 'That cup costs {price}.', // Shop, under the counter after Reveal price
+  'shop.hint': 'Try a cup that is quite different next time.', // Shop, when a new cup weighs about the same as an earlier one
+  'shop.leverWait': 'Wait for Ready', // Shop, tooltip on the lever while the scale gets ready
+  'lever.hold': 'Hold', // Shop, label under the lever
+  'lever.aria': 'Lever. Hold to pour yoghurt', // Screen reader label for the lever
+  'stack.aria': 'Take an empty cup and put it on the scale', // Screen reader label for the stack of cups
+  'label.cups': 'Cups', // Shop picture, label under the stack of cups
+  'label.machine': 'Scoop & Weigh', // Shop picture, sign on the machine
+  'lcd.ready': 'Ready', // Scale display after the dots
+  'tubs.aria': 'Toppings and sauces', // Screen reader label for the carousel
+  'tubs.left': 'Show items on the left', // Screen reader label for the left arrow
+  'tubs.right': 'Show items on the right', // Screen reader label for the right arrow
+  'aria.cupHit': 'Cup on the scale', // Screen reader label for the cup
+  'aria.cupHitDrop': 'Cup on the scale. Drop the {name} here', // Screen reader label for the cup while a topping is held
+  'aria.cupHitSauce': 'Cup on the scale. Press and hold to pour the {name}', // Screen reader label for the cup while a sauce is held
+
+  // ## Shop: speech bubbles (short messages on the counter)
+  'shop.needCup': 'Put a cup on the scale first.', // Bubble, lever or topping used with no cup
+  'shop.finished': 'This cup is finished.', // Bubble, after Done
+  'shop.letGoLever': 'Let go of the lever first.', // Bubble, topping or sauce chosen while pouring yoghurt
+  'shop.letGoJug': 'Let go of the jug first.', // Bubble, lever used while pouring sauce
+  'shop.enoughTops': "That's enough toppings for one cup!", // Bubble, after 10 grabs
+  'shop.cupFullTops': 'The cup is too full for more toppings.', // Bubble, topping would take the cup over 0.900 kg
+  'shop.cupFull': 'Cup is full!', // Bubble, cup is at its limit
+  'sauce.enough': "That's enough sauce for one cup!", // Bubble, 0.100 kg of sauce poured
+  'shop.waitLand': 'Wait for the toppings to land.', // Bubble, Done pressed while toppings are falling
+  'shop.takeMore': 'Take more yoghurt!', // Bubble, Done pressed below 0.100 kg
+  'shop.tapDrop': 'Tap over the cup to drop them.', // Bubble, topping picked on a touch screen
+  'shop.missed': 'Missed {n}! Only toppings that land in the cup count.', // Bubble, some pieces missed the cup
+
+  // ## Toppings and sauces (names on the carousel)
+  'item.csauce': 'Chocolate sauce', // Carousel, sauce jug
+  'item.pb': 'Peanut butter', // Carousel, sauce jug
+  'item.strs': 'Strawberry sauce', // Carousel, sauce jug
+  'item.caramel': 'Caramel', // Carousel, sauce jug
+  'item.mochi': 'Mochi balls', // Carousel, topping
+  'item.lychee': 'Lychees', // Carousel, topping
+  'item.straw': 'Strawberry halves', // Carousel, topping
+  'item.kiwi': 'Kiwi slices', // Carousel, topping
+  'item.mango': 'Mango cubes', // Carousel, topping
+  'item.banana': 'Banana slices', // Carousel, topping
+  'item.gran': 'Granola', // Carousel, topping
+  'item.nata': 'Nata de coco', // Carousel, topping
+  'item.marsh': 'Marshmallows', // Carousel, topping
+  'item.blue': 'Blueberries', // Carousel, topping
+  'item.boba': 'Popping boba', // Carousel, topping
+  'item.cookie': 'Cookie crumbs', // Carousel, topping
+  'item.choc': 'Chocolate chips', // Carousel, topping
+  'item.spr': 'Sprinkles', // Carousel, topping
+
+  // ## Graph walkthrough (Step 2)
+  'graph.heading': 'Graph walkthrough', // Screen reader heading for Step 2
+  'g.panel.title': 'Explanation', // Step 2, panel heading
+  'g.intro': 'The graph shows the relationship between the [p]price[/p] of the yoghurt and its [w]weight[/w].', // Step 2, under the panel heading
+  'g.stepCount': 'Step {n} of {total}', // Step 2, step counter
+  'g.btn.back': '← Back', // Step 2 button (step 1 goes back to the shop)
+  'g.btn.draw': 'Draw the line', // Step 2, step 3 button
+  'g.btn.next': 'Next →', // Step 2 button
+  'g.btn.practise': 'Practise →', // Step 2, last step button
+  'g.axes.title': 'The axes', // Step 1 of 6, title
+  'g.axes.instr': 'Read about the two axes. Then tap Next.', // Step 1 of 6, yellow box
+  'g.axes.1': '[w]Weight, m (kg)[/w] runs horizontally along the bottom. It tells you how heavy a cup is.', // Step 1 of 6
+  'g.axes.2': '[p]Price, P ($)[/p] runs vertically up the side. It tells you how much a cup costs.', // Step 1 of 6
+  'g.axes.3': 'Each point is one of your cups.', // Step 1 of 6
+  'g.read.title': 'Reading a point', // Step 2 of 6, title
+  'g.read.instr': 'Follow the dashed lines from the circled point to each axis.\n\nThen tap Next to continue.', // Step 2 of 6, yellow box
+  'g.read.1': 'Look at the circled point, it represents the weight and price of Cup 1.', // Step 2 of 6
+  'g.read.2': 'Go vertically [b]down[/b] to the weight axis: the cup weighs [w]{kg}[/w].', // Step 2 of 6
+  'g.read.3': 'Go horizontally [b]across[/b] to the price axis: the cup costs [p]{price}[/p].', // Step 2 of 6
+  'g.draw.title': 'Drawing the line', // Step 3 of 6, title
+  'g.draw.instr': 'Select "Draw the line" and see how the line is plotted.', // Step 3 of 6, yellow box, before the line
+  'g.draw.instrBusy': 'Watch the line being plotted.', // Step 3 of 6, yellow box, while drawing
+  'g.draw.instrDone': 'The line has been plotted. Tap Next to continue.', // Step 3 of 6, yellow box, after drawing
+  'g.draw.pre1': 'Your points look like they can be modelled using a straight line.', // Step 3 of 6, before the line
+  'g.draw.pre2': 'Let\'s plot a line joining these points.', // Step 3 of 6, before the line
+  'g.draw.done1': 'The line passes through every cup.', // Step 3 of 6, after the line
+  'g.draw.done2': 'All your cups sit on one straight line.', // Step 3 of 6, after the line
+  'g.draw.done3': 'The heavier the cup, the higher the [p]price[/p].', // Step 3 of 6, after the line
+  'g.constant.title': 'The equation and the constant', // Step 4 of 6, title
+  'g.constant.instr': 'Read about the equation and the constant. Then tap Next.', // Step 4 of 6, yellow box
+  'g.constant.1': 'The line follows this equation:', // Step 4 of 6
+  'g.constant.eq': '[p]P[/p] = {base} + {rate}[w]m[/w]', // Step 4 of 6, the equation (numbers change each visit)
+  'g.constant.2': '[p]P[/p] is the price in dollars. [w]m[/w] is the weight in kilograms.', // Step 4 of 6
+  'g.constant.3': 'The [b]constant term[/b], {base}, is the price when m = 0 kg. It is the starting charge for a cup.', // Step 4 of 6
+  'g.constant.4': 'On the graph it is where the line meets the price axis, at [p]{price}[/p]. This is the [b]vertical intercept[/b].', // Step 4 of 6
+  'g.gradient.title': 'The gradient', // Step 5 of 6, title
+  'g.gradient.instr': 'Read about the gradient. Then tap Next.', // Step 5 of 6, yellow box
+  'g.gradient.1': 'The [b]gradient[/b] is the number in front of [w]m[/w]: [b]{rate}[/b].', // Step 5 of 6
+  'g.gradient.2': 'It tells you how steeply the line rises. The [p]price[/p] goes up by [p]${rate}[/p] for every extra 1 [w]kg[/w].', // Step 5 of 6
+  'g.gradient.3': 'So every extra [w]0.1 kg[/w] adds [p]{price}[/p]. The triangle on the graph shows this.', // Step 5 of 6
+  'g.explore.title': 'Try it yourself', // Step 6 of 6, title
+  'g.explore.instr': 'Move your cursor or finger along the graph to see other weights and prices. Then tap Practise.', // Step 6 of 6, yellow box
+  'g.explore.1': 'Every point on the line is a different [w]weight[/w] with its own [p]price[/p].', // Step 6 of 6
+  'g.explore.2': 'Move along the line and watch the [w]weight[/w] and [p]price[/p] change.', // Step 6 of 6
+  'g.probe.1': 'A yoghurt of [w]{kg}[/w]', // Step 6 of 6, readout, first line
+  'g.probe.2': 'will cost [p]{price}[/p]', // Step 6 of 6, readout, second line
+
+  // ## Graph labels
+  'axis.price': 'Price, P ($)', // Graph, price axis title (Step 2 and Practice)
+  'axis.weight': 'Weight, m (kg)', // Graph, weight axis title (Step 2 and Practice)
+  'axis.priceMini': 'Price ($)', // Shop, small graph, price axis title
+  'axis.weightMini': 'Weight (kg)', // Shop, small graph, weight axis title
+  'ann.axisX': 'Horizontal Axis: Weight (kg)', // Step 1 of 6, label on the weight axis
+  'ann.axisY': 'Vertical Axis: Price ($)', // Step 1 of 6, label on the price axis
+  'ann.intercept': 'Vertical intercept: {price}', // Step 4 of 6, label on the graph
+  'graph.pointLabel': 'Cup {n}: {kg}, {price}', // Screen reader label for a dot
+  'graph.alt': 'Graph of price against weight.', // Screen reader description of a graph
+  'graph.altPoints': ' Points: {list}.', // Screen reader description of a graph
+  'graph.altNone': ' No points yet.', // Screen reader description of a graph
+  'graph.altLine': ' A straight line passes through the points.', // Screen reader description of a graph
+
+  // ## Practice (Step 3)
+  'practice.heading': 'Practice: use the graph', // Screen reader heading for Step 3
+  'p.intro.wp': 'Part 1: use the [w]weight[/w] to find the [p]price[/p]. Find the weight on the weight axis, go up to the line, then across to the price axis.', // Practice, question 1 only
+  'p.intro.pw': 'Part 2: use the [p]price[/p] to find the [w]weight[/w]. Find the price on the price axis, go across to the line, then down to the weight axis.', // Practice, question 3 only
+  'p.q.wp': 'A cup weighs [w]{kg}[/w]. How much does it cost?', // Practice, questions 1 and 2
+  'p.q.pw': 'A cup costs [p]{price}[/p]. How heavy is it?', // Practice, questions 3 and 4
+  'p.help.wp': 'Drag on the graph to move the price marker, or type the price.', // Practice, questions 1 and 2
+  'p.help.pw': 'Drag on the graph to move the weight marker, or type the weight.', // Practice, questions 3 and 4
+  'p.help.next': 'Tap Next question.', // Practice, after an answer
+  'p.help.last': 'Tap See my results.', // Practice, after the last answer
+  'p.qnum': 'Question {n} of {total}', // Practice, question counter
+  'p.correct': 'Correct: {n}', // Practice, score
+  'p.field.weight': 'Weight', // Practice, answer box label
+  'p.field.price': 'Price', // Practice, answer box label
+  'p.btn.check': 'Check', // Practice button
+  'p.btn.next': 'Next question', // Practice button
+  'p.btn.results': 'See my results', // Practice button, after question 4
+  'p.btn.finish': 'Finish', // Practice button, leaves practice for the summary
+  'p.fb.okWP': 'Yes! A {kg} cup costs {price}.', // Practice, correct answer, questions 1 and 2
+  'p.fb.okPW': 'Yes! A {price} cup weighs {kg}.', // Practice, correct answer, questions 3 and 4
+  'p.fb.hintWP': 'Not quite. Follow the dashed line from {kg} up to the line, then across.', // Practice, first wrong answer, questions 1 and 2
+  'p.fb.hintPW': 'Not quite. Follow the dashed line from {price} across to the line, then down.', // Practice, first wrong answer, questions 3 and 4
+  'p.fb.showWP': 'The answer is {price}. Follow the dashed lines from {kg} up to the line, then across.', // Practice, second wrong answer, questions 1 and 2
+  'p.fb.showPW': 'The answer is {kg}. Follow the dashed lines from {price} across to the line, then down.', // Practice, second wrong answer, questions 3 and 4
+  'p.fb.errW': 'Type the weight in kg, like 0.640.', // Practice, the weight box cannot be read
+  'p.fb.errP': 'Type the price in dollars, like 12.50.', // Practice, the price box cannot be read
+  'p.fb.need': 'Move the marker on the graph, or type your answer, first.', // Practice, Check pressed with no answer
+  'p.aria.price': 'Price marker on the price axis. Use the arrow keys to move it.', // Screen reader label for the graph in questions 1 and 2
+  'p.aria.weight': 'Weight marker on the weight axis. Use the arrow keys to move it.', // Screen reader label for the graph in questions 3 and 4
+  'p.aria.notSet': 'not set', // Screen reader value before an answer
+
+  // ## Summary (Step 4)
+  'summary.heading': 'Summary', // Summary, heading
+  'summary.lead': 'Here is what you did and what you learned.', // Summary, line under the heading
+  'summary.items': 'Your cups', // Summary receipt, heading above the list of cups
+  'summary.objHead': 'What I learned', // Summary, heading for the learning objectives
+  'summary.obj1': 'I observed how a line graph shows the relationship between the [w]weight[/w] of yoghurt and its [p]price[/p].', // Summary, learning objective 1
+  'summary.obj2': 'I practised using the line to find the [p]price[/p] when I know the [w]weight[/w], and the [w]weight[/w] when I know the [p]price[/p].', // Summary, learning objective 2
+  'summary.rule': 'The line you used: [p]P[/p] = {base} + {rate}[w]m[/w]', // Summary, the equation of this visit
+  'summary.cups': 'Cups made', // Summary, tile label
+  'summary.correct': 'Practice correct', // Summary, tile label
+  'summary.score': '{n} of {total}', // Summary, practice tile value
+  'summary.btn': 'Finish', // Summary button
+
+  // ## Goodbye
+  'end.heading': 'Thank you for visiting Scoop & Weigh!', // Goodbye card, heading
+  'end.line': 'We hope to see you again soon. Have a lovely day!', // Goodbye card
+  'end.btn': 'I want more yoghurt! (Restart)', // Goodbye card button (starts a new visit)
+
+  // ## Screen reader announcements (spoken, not shown)
+  'sr.reads': 'The scale reads {kg}.', // After pouring or adding
+  'sr.cupOn': 'Empty cup on the scale. The scale is getting ready.', // After Get a cup
+  'sr.ready': 'Ready. The scale reads 0.000 kg. Hold the lever to pour yoghurt.', // When the scale shows Ready
+  'sr.cupWeighs': 'Your cup weighs {kg}.', // After Done
+  'sr.costs': 'That cup costs {price}.', // After Reveal price
+  'sr.scaleEmpty': 'The scale is empty. Put an empty cup on the scale.', // After Next cup
+  'sr.holding': 'Holding {name}. Press Enter on the cup to drop them, or Escape to put them back.', // After picking a topping with the keyboard
+  'sr.holdingJug': 'Holding the {name} jug. Press and hold Space or Enter on the cup to pour. Escape puts it back.', // After picking a sauce with the keyboard
+  'sr.putBack': 'Put back.', // After Escape
+  'sr.landed': '{n} {name} landed in the cup. The scale reads {kg}.', // After dropping toppings
+  'sr.landedMissed': '{n} {name} landed in the cup, {m} missed. The scale reads {kg}.', // After dropping toppings, some missed
+  'sr.lineDrawn': 'The line is being drawn through all your points. All your cups sit on one straight line. The heavier the cup, the higher the price.', // Step 3 of 6
+  'sr.probe': 'A yoghurt of {kg} will cost {price}.' // Step 6 of 6, as the point moves
+};
+const T = (k, v) => {
+  let s = TXT[k]; if (s == null) { console.error('missing text: ' + k); return k; }
+  if (v) s = s.replace(/\{(\w+)\}/g, (m, n) => (v[n] != null ? v[n] : m));
+  return s;
+};
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const plain = s => s.replace(/\[\/?[bwp]\]/g, '');
+const rich = s => esc(s).replace(/\[([bwp])\]/g, (m, k) => `<span class="t${k}">`).replace(/\[\/[bwp]\]/g, '</span>').replace(/\n/g, '<br>');
+
+/* =====================================================================
+   state
+   ===================================================================== */
+const BASES = [200, 250, 300, 350, 400];         // cents
+const MAX_CUPS = 3, YOG_MAX = 700, NET_MAX = 900, DONE_MIN = 100, MAX_SCOOPS = 10, Q_TOTAL = 4;
+const X_MAX = 1000, Y_MAX = 3500;                 // grams, cents (axis ranges 0-1.0 kg, $0-35)
+const BERRY = '#E84A7F', NAVY = '#2B2D42', WCOL = '#0B7285', PCOL = '#C93466';
+const RM = window.matchMedia('(prefers-reduced-motion: reduce)');
+const NARROW = window.matchMedia('(max-width: 767.98px)');
+const DEBUG = () => location.hash === '#debug';
+
+let S;
+function emptyCup() { return { phase: 'empty', cupG: 0, yog: 0, tops: [], sauces: [], seq: 0, glazeG: 0, sauceOn: false, dep: null, pouring: false, grabs: 0, pile: new Array(13).fill(0) }; }
+function freshState(rule) {
+  return {
+    rule: rule || newRule(), stage: 'title', unlocked: 1, cups: [], cur: emptyCup(), held: null,
+    lineDrawn: false, gStep: 0, gDrawing: false, gProbeG: 500, panelOpen: false, hint: '',
+    practice: { type: 1, q: null, answered: 0, correct: 0, used: new Set() }
+  };
+}
+
+/* =====================================================================
+   rules (pricing and formatting; all integers: grams and cents)
+   ===================================================================== */
+function randInt(a, b) { return a + Math.floor(Math.random() * (b - a + 1)); }
+function newRule(prev) {
+  let r;
+  do { r = { baseC: BASES[randInt(0, BASES.length - 1)], rate: randInt(15, 30) }; }
+  while (prev && r.baseC === prev.baseC && r.rate === prev.rate);
+  return r;
+}
+// price in cents = round(base + rate x weight); rate is $/kg so rate*g is tenths of a cent
+function priceFor(g) { return Math.floor((S.rule.baseC * 10 + S.rule.rate * g + 5) / 10); }
+function fmtKg(g) { g = Math.max(0, Math.round(g)); return Math.floor(g / 1000) + '.' + String(g % 1000).padStart(3, '0') + ' kg'; }
+function fmtPrice(c) { c = Math.max(0, Math.round(c)); return '$' + Math.floor(c / 100) + '.' + String(c % 100).padStart(2, '0'); }
+function clamp(v, a, b) { return Math.min(b, Math.max(a, v)); }
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+let srTimer = 0;
+function announce(msg) { const el = $('#sr'); el.textContent = ''; clearTimeout(srTimer); srTimer = setTimeout(() => { el.textContent = msg; }, 60); }
+
+/* =====================================================================
+   graph (inline SVG in real pixels; shared by mini, full and practice graphs)
+   ===================================================================== */
+const SVGNS = 'http://www.w3.org/2000/svg';
+function sv(tag, attrs, parent) {
+  const e = document.createElementNS(SVGNS, tag);
+  if (attrs) for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+let GRAPH_N = 0;
+function viewportH() { const e = document.getElementById('vhProbe'); const h = e ? e.clientHeight : 0; return h > 100 ? h : window.innerHeight; }
+class Graph {
+  constructor(host, opts) {
+    this.host = host;
+    this.o = Object.assign({ mini: false, interactive: false, probe: false, hover: false, symbols: false, dimPoints: false }, opts);
+    this.id = ++GRAPH_N;
+    this.svg = sv('svg', { class: 'graph' + (this.o.interactive ? ' practice' : ''), role: 'group' });
+    host.appendChild(this.svg);
+    const defs = sv('defs', {}, this.svg);
+    this.clipR = sv('rect', {}, sv('clipPath', { id: 'plotclip' + this.id }, defs));
+    for (const n of ['grid', 'axes', 'labels', 'line', 'guides', 'marks', 'ann', 'points']) this[n + 'L'] = sv('g', { class: 'L-' + n }, this.svg);
+    if (this.o.interactive || this.o.probe) {
+      this.hit = sv('rect', { class: 'plothit', fill: 'transparent', tabindex: this.o.probe ? '-1' : '0' }, this.svg);
+      if (this.o.probe) this.hit.style.pointerEvents = 'none';
+      this.bindInteraction();
+    }
+    this.handleL = sv('g', { 'pointer-events': 'none' }, this.svg);
+    this.hoverL = sv('g', { 'pointer-events': 'none' }, this.svg);
+    this.tipL = sv('g', { 'pointer-events': 'none' }, this.svg);
+    this.pts = []; this.lineMode = 'off'; this.segs = []; this.markList = []; this.h = null; this.annList = [];
+    this.w = 0; this.hh = 0; this.animIdx = -1;
+    this.m = { l: 46, r: 22, t: 32, b: 52 };
+    this.updateAlt();
+    if ('ResizeObserver' in window) new ResizeObserver(() => this.resize()).observe(host);
+    window.addEventListener('resize', () => this.resize());
+  }
+  X(g) { return this.m.l + g / X_MAX * this.pw; }
+  Y(c) { return this.m.t + this.ph - c / Y_MAX * this.ph; }
+  resize(force) {
+    const W = Math.floor(this.host.clientWidth);
+    if (W < 60) return;
+    let w = W, h;
+    if (this.o.mini) h = Math.round(W * (W < 400 ? 1.0 : 0.78));
+    else {
+      // fit the graph on screen: the stable small-viewport height minus the space above the graph and a bottom margin
+      const top = this.host.getBoundingClientRect().top + window.scrollY;
+      const maxH = Math.max(250, viewportH() - top - 62);
+      if (W < 560) h = Math.min(Math.round(W * 1.25), maxH);
+      else { h = Math.round(W * 0.75); if (h > maxH) { h = maxH; w = Math.min(W, Math.round(h / 0.75)); } }
+    }
+    if (!force && w === this.w && h === this.hh) return;
+    // ignore tiny changes (a scrollbar appearing, a mobile address bar moving) so the graph never jitters
+    if (!force && this.w && Math.abs(w - this.w) <= 17 && Math.abs(h - this.hh) <= 60) return;
+    this.w = w; this.hh = h;
+    this.svg.setAttribute('width', w); this.svg.setAttribute('height', h);
+    this.svg.setAttribute('viewBox', `0 0 ${w} ${h}`);
+    this.pw = w - this.m.l - this.m.r; this.ph = h - this.m.t - this.m.b;
+    this.clipR.setAttribute('x', this.m.l); this.clipR.setAttribute('y', this.m.t); this.clipR.setAttribute('width', this.pw); this.clipR.setAttribute('height', this.ph);
+    this.drawStatic(); this.drawLine(true); this.drawGuides(); this.drawMarks(); this.drawAnn(); this.drawPoints(); this.drawHandle();
+  }
+  drawStatic() {
+    const { l, t } = this.m, pw = this.pw, ph = this.ph, b = t + ph, r = l + pw;
+    this.gridL.textContent = ''; this.axesL.textContent = ''; this.labelsL.textContent = '';
+    const line = (x1, y1, x2, y2, col, wd, p) => sv('line', { x1, y1, x2, y2, stroke: col, 'stroke-width': wd, 'shape-rendering': 'crispEdges' }, p);
+    for (let g = 100; g <= X_MAX; g += 100) line(this.X(g), t, this.X(g), b, '#D2D2D2', 1, this.gridL);
+    for (let c = 500; c <= Y_MAX; c += 500) line(l, this.Y(c), r, this.Y(c), '#D2D2D2', 1, this.gridL);
+    // tick marks on the axes: short at every 0.02 kg and $1, longer at every 0.1 kg and $5
+    for (let g = 20; g <= X_MAX; g += 20) { const k = g % 100 ? 5 : 8; line(this.X(g), b, this.X(g), b + k, NAVY, 1.5, this.axesL); }
+    for (let c = 100; c <= Y_MAX; c += 100) { const k = c % 500 ? 5 : 8; line(l - k, this.Y(c), l, this.Y(c), NAVY, 1.5, this.axesL); }
+    // axes with arrowheads
+    sv('line', { x1: l, y1: b, x2: r + 12, y2: b, stroke: NAVY, 'stroke-width': 2 }, this.axesL);
+    sv('path', { d: `M${r + 18} ${b} l-10 -5 v10 z`, fill: NAVY }, this.axesL);
+    sv('line', { x1: l, y1: b, x2: l, y2: t - 12, stroke: NAVY, 'stroke-width': 2 }, this.axesL);
+    sv('path', { d: `M${l} ${t - 18} l-5 10 h10 z`, fill: NAVY }, this.axesL);
+    // numbers: every 0.1 kg and $5 (every 0.2 kg if the graph is too narrow for 16px labels)
+    const stepX = (pw / 10) < 36 ? 200 : 100;
+    const tx = (x, y, s, anchor) => { const e = sv('text', { x, y, 'text-anchor': anchor || 'middle' }, this.labelsL); e.textContent = s; return e; };
+    tx(l - 9, b + 21, '0', 'end');
+    for (let g = stepX; g <= X_MAX; g += stepX) tx(this.X(g), b + 24, (g / 1000).toFixed(1));
+    const stepY = (ph / 7) < 22 ? 1000 : 500;
+    for (let c = stepY; c <= Y_MAX; c += stepY) tx(l - 10, this.Y(c) + 5.5, String(c / 100), 'end');
+    tx(l + 10, t - 12, T(this.o.symbols ? 'axis.price' : 'axis.priceMini'), 'start').setAttribute('class', 'ax-p');
+    tx(this.w - 4, this.hh - 6, T(this.o.symbols ? 'axis.weight' : 'axis.weightMini'), 'end').setAttribute('class', 'ax-w');
+    if (this.hit) { this.hit.setAttribute('x', l - 14); this.hit.setAttribute('y', t - 10); this.hit.setAttribute('width', pw + 24); this.hit.setAttribute('height', ph + 24); this.hit.setAttribute('rx', 8); }
+  }
+  setLine(mode) { this.lineMode = mode; this.drawLine(false); this.updateAlt(); }
+  drawLine(resizing) {
+    this.lineL.textContent = '';
+    if (this.lineMode === 'off' || !this.pw) return;
+    const r = S.rule, x1 = this.X(0), y1 = this.Y(r.baseC), x2 = this.X(X_MAX), y2 = this.Y(r.baseC + r.rate * 100);
+    const p = sv('line', { x1, y1, x2, y2, stroke: BERRY, 'stroke-width': 3.5, 'stroke-linecap': 'round', class: 'the-line' }, this.lineL);
+    const mode = this.lineMode; this.lineMode = 'on';
+    if (resizing || RM.matches) return;
+    if (mode === 'draw') {
+      const len = Math.hypot(x2 - x1, y2 - y1), DUR = 1700;
+      p.style.strokeDasharray = len; p.style.strokeDashoffset = len;
+      const pen = sv('circle', { cx: x1, cy: y1, r: 8, fill: BERRY, stroke: '#fff', 'stroke-width': 3 }, this.lineL);
+      const t0 = performance.now();
+      const step = now => {
+        const k = Math.min(1, (now - t0) / DUR), e = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;
+        if (!p.isConnected) return;
+        p.style.strokeDashoffset = String(len * (1 - e));
+        pen.setAttribute('cx', x1 + (x2 - x1) * e); pen.setAttribute('cy', y1 + (y2 - y1) * e);
+        if (k < 1) requestAnimationFrame(step); else { pen.remove(); p.style.strokeDasharray = ''; }
+      };
+      requestAnimationFrame(step);
+    } else if (mode === 'fade') {
+      p.style.opacity = '0'; p.getBoundingClientRect();
+      p.style.transition = 'opacity .7s ease';
+      requestAnimationFrame(() => requestAnimationFrame(() => { p.style.opacity = '1'; }));
+    }
+  }
+  setPoints(list, animIdx) { this.pts = list; this.animIdx = animIdx == null ? -1 : animIdx; this.drawPoints(); this.animIdx = -1; this.updateAlt(); }
+  drawPoints() {
+    this.pointsL.textContent = ''; this.hideTip();
+    if (!this.pw) return;
+    this.pts.forEach((p, i) => {
+      const g = sv('g', { transform: `translate(${this.X(p.g)} ${this.Y(p.c)})`, class: 'pt' }, this.pointsL);
+      const inner = sv('g', { class: (i === this.animIdx && !RM.matches) ? 'drop' : '' }, g);
+      if (!this.o.interactive) sv('circle', { r: 18, fill: 'transparent' }, inner);
+      sv('circle', { r: this.o.mini ? 5.5 : 6.5, fill: BERRY, stroke: '#fff', 'stroke-width': 2, class: 'dot', opacity: this.o.dimPoints ? .45 : 1 }, inner);
+      if (this.o.interactive) return;
+      g.setAttribute('tabindex', '0'); g.setAttribute('role', 'img'); g.setAttribute('aria-label', p.label);
+      g.addEventListener('pointerenter', e => { if (e.pointerType === 'mouse') this.showTip(p); });
+      g.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') this.hideTip(); });
+      g.addEventListener('focus', () => this.showTip(p));
+      g.addEventListener('blur', () => this.hideTip());
+      g.addEventListener('click', () => { if (this.tipFor === p) this.hideTip(); else this.showTip(p); });
+    });
+  }
+  showTip(p) {
+    this.hideTip(); this.tipFor = p;
+    const x = this.X(p.g), y = this.Y(p.c);
+    const g = sv('g', {}, this.tipL);
+    const rect = sv('rect', { rx: 8, fill: '#fff', stroke: NAVY, 'stroke-width': 2 }, g);
+    const t = sv('text', { 'font-weight': '700' }, g); t.textContent = p.label;
+    let tw = 0; try { tw = t.getComputedTextLength(); } catch (e) { tw = p.label.length * 8.5; }
+    if (!tw) tw = p.label.length * 8.5;
+    const bw = tw + 16, bh = 30;
+    let bx = clamp(x - bw / 2, 2, this.w - bw - 2), by = y - bh - 14;
+    if (by < 2) by = y + 14;
+    rect.setAttribute('x', bx); rect.setAttribute('y', by); rect.setAttribute('width', bw); rect.setAttribute('height', bh);
+    t.setAttribute('x', bx + 8); t.setAttribute('y', by + 21);
+  }
+  hideTip() { this.tipL.textContent = ''; this.tipFor = null; }
+  setGuides(segs) { this.segs = segs; this.drawGuides(); }
+  drawGuides() {
+    this.guidesL.textContent = '';
+    if (!this.pw) return;
+    for (const [g1, c1, g2, c2] of this.segs)
+      sv('line', { x1: this.X(g1), y1: this.Y(c1), x2: this.X(g2), y2: this.Y(c2), stroke: NAVY, 'stroke-opacity': .6, 'stroke-width': 2.5, 'stroke-dasharray': '7 6' }, this.guidesL);
+  }
+  setMarks(list) { this.markList = list; this.drawMarks(); }
+  drawMarks() {
+    this.marksL.textContent = '';
+    if (!this.pw) return;
+    const b = this.m.t + this.ph, l = this.m.l;
+    for (const mk of this.markList) {
+      let tx, ty, anchor;
+      if (mk.axis === 'x') { const x = this.X(mk.g); sv('line', { x1: x, y1: b - 9, x2: x, y2: b + 9, stroke: WCOL, 'stroke-width': 5, 'stroke-linecap': 'round' }, this.marksL); tx = x; ty = b - 16; anchor = 'middle'; }
+      else { const y = this.Y(mk.c); sv('line', { x1: l - 9, y1: y, x2: l + 9, y2: y, stroke: BERRY, 'stroke-width': 5, 'stroke-linecap': 'round' }, this.marksL); tx = l + 16; ty = y + 5.5; anchor = 'start'; }
+      const g = sv('g', {}, this.marksL);
+      const rect = sv('rect', { rx: 6, fill: '#fff', stroke: mk.axis === 'x' ? WCOL : PCOL, 'stroke-width': 2 }, g);
+      const t = sv('text', { x: tx, y: ty, 'text-anchor': anchor, 'font-weight': '800' }, g); t.textContent = mk.label;
+      let tw = 0; try { tw = t.getComputedTextLength(); } catch (e) { } if (!tw) tw = mk.label.length * 9;
+      let rx = anchor === 'middle' ? tx - tw / 2 - 5 : tx - 5;
+      if (anchor === 'middle') { const shift = clamp(rx, l + 4, this.w - tw - 14) - rx; rx += shift; t.setAttribute('x', tx + shift); }
+      rect.setAttribute('x', rx); rect.setAttribute('y', ty - 18); rect.setAttribute('width', tw + 10); rect.setAttribute('height', 24);
+    }
+  }
+  setHandle(h) { this.h = h; this.drawHandle(); }
+  drawHandle() {
+    this.handleL.textContent = '';
+    const h = this.h; if (!h || !this.pw) return;
+    const { l, t } = this.m, b = t + this.ph;
+    const L = this.handleL, r = S.rule;
+    if (h.mode === 'line') {            // the line the student draws through the cups
+      const ln = h.line; if (!ln || Math.abs(ln.g2 - ln.g1) < 1) return;
+      const f = g => ln.c1 + (ln.c2 - ln.c1) * (g - ln.g1) / (ln.g2 - ln.g1);
+      sv('line', { x1: this.X(0), y1: this.Y(f(0)), x2: this.X(X_MAX), y2: this.Y(f(X_MAX)), stroke: BERRY, 'stroke-width': 3.5, 'stroke-linecap': 'round', 'clip-path': `url(#plotclip${this.id})` }, L);
+      [[ln.g1, ln.c1, 0], [ln.g2, ln.c2, 1]].forEach(([g, c, i]) => {
+        if (c < 0 || c > Y_MAX) return;
+        if (h.active === i) sv('circle', { cx: this.X(g), cy: this.Y(c), r: 15, fill: 'none', stroke: BERRY, 'stroke-width': 2, 'stroke-opacity': .5 }, L);
+        sv('circle', { cx: this.X(g), cy: this.Y(c), r: 7, fill: BERRY, stroke: '#fff', 'stroke-width': 3 }, L);
+      });
+      return;
+    }
+    const gl = (x1, y1, x2, y2) => sv('line', { x1, y1, x2, y2, stroke: BERRY, 'stroke-width': 2.5, 'stroke-dasharray': '5 5', 'stroke-opacity': .85 }, L);
+    // the point on the graph that the answer stands for, with guides out to both axes
+    let g = null, c = null, knob = null;
+    if (h.mode === 'y' && h.c != null) { c = h.c; g = clamp(Math.round((c - r.baseC) * 10 / r.rate), 0, X_MAX); knob = [l, this.Y(c)]; }
+    else if (h.mode === 'x' && h.g != null) { g = h.g; c = clamp(priceFor(g), 0, Y_MAX); knob = [this.X(g), b]; }
+    if (g == null) return;
+    const px = this.X(g), py = this.Y(c);
+    if (px > l + 0.5) gl(l, py, px, py);
+    if (py < b - 0.5) gl(px, py, px, b);
+    sv('circle', { cx: px, cy: py, r: 5, fill: '#fff', stroke: BERRY, 'stroke-width': 3 }, L);
+    sv('circle', { cx: knob[0], cy: knob[1], r: 11, fill: BERRY, stroke: '#fff', 'stroke-width': 3 }, L);
+  }
+  /* ---- annotations used by the Step 2 walkthrough ---- */
+  setAnn(list) { this.annList = list || []; this.drawAnn(); }
+  pill(L, txt, x, y, anchor, col) {
+    const g = sv('g', {}, L);
+    const rect = sv('rect', { rx: 6, fill: '#fff', stroke: col || BERRY, 'stroke-width': 2 }, g);
+    const t = sv('text', { x, y, 'text-anchor': anchor || 'middle', 'font-weight': '800' }, g); t.textContent = txt;
+    let tw = 0; try { tw = t.getComputedTextLength(); } catch (e) { } if (!tw) tw = txt.length * 9;
+    let rx = anchor === 'middle' ? x - tw / 2 - 5 : anchor === 'end' ? x - tw - 5 : x - 5;
+    const shift = clamp(rx, 2, Math.max(2, this.w - tw - 12)) - rx; rx += shift; t.setAttribute('x', x + shift);
+    rect.setAttribute('x', rx); rect.setAttribute('y', y - 18); rect.setAttribute('width', tw + 10); rect.setAttribute('height', 24);
+  }
+  drawCross(L, g, c, o) {      // dashed guides from a point out to both axes, with the two values on the axes
+    o = o || {};
+    const l = this.m.l, b = this.m.t + this.ph, px = this.X(g), py = this.Y(c), col = o.color || NAVY;
+    const ln = (x1, y1, x2, y2) => sv('line', { x1, y1, x2, y2, stroke: col, 'stroke-width': 2, 'stroke-dasharray': '6 5', 'stroke-opacity': o.op || .65 }, L);
+    if (px > l + 0.5) ln(l, py, px, py);
+    if (py < b - 0.5) ln(px, py, px, b);
+    if (o.dot) sv('circle', { cx: px, cy: py, r: 8, fill: BERRY, stroke: '#fff', 'stroke-width': 3 }, L);
+    this.pill(L, fmtKg(g), px, b - 14, 'middle', WCOL);
+    this.pill(L, fmtPrice(c), l + 8, py + 5, 'start', PCOL);
+  }
+  drawAnn() {
+    this.annL.textContent = '';
+    if (!this.pw || !this.annList) return;
+    const L = this.annL, l = this.m.l, t = this.m.t, b = t + this.ph, r = l + this.pw, rule = S.rule;
+    const P = g => rule.baseC + rule.rate * g / 10;      // price in cents for g grams (line value, not rounded)
+    for (const a of this.annList) {
+      if (a.t === 'axes') {
+        sv('line', { x1: l, y1: b, x2: r, y2: b, stroke: BERRY, 'stroke-width': 10, 'stroke-opacity': .35, 'stroke-linecap': 'round' }, L);
+        sv('line', { x1: l, y1: b, x2: l, y2: t, stroke: BERRY, 'stroke-width': 10, 'stroke-opacity': .35, 'stroke-linecap': 'round' }, L);
+        this.pill(L, T('ann.axisX'), r - 8, b - 20, 'end', WCOL);
+        this.pill(L, T('ann.axisY'), l + 16, t + 28, 'start', PCOL);
+      } else if (a.t === 'ring') {
+        sv('circle', { cx: this.X(a.g), cy: this.Y(a.c), r: 15, fill: 'none', stroke: BERRY, 'stroke-width': 3 }, L);
+      } else if (a.t === 'intercept') {
+        const x = this.X(0), y = this.Y(a.c);
+        sv('circle', { cx: x, cy: y, r: 13, fill: 'none', stroke: NAVY, 'stroke-width': 3 }, L);
+        this.pill(L, T('ann.intercept', { price: fmtPrice(a.c) }), x + 22, y + 34, 'start', PCOL);
+      } else if (a.t === 'tri') {
+        const g0 = a.g, g1 = a.g + a.dg, y0 = P(g0), y1 = P(g1);
+        const A = [this.X(g0), this.Y(y0)], B = [this.X(g1), this.Y(y0)], C = [this.X(g1), this.Y(y1)];
+        sv('path', { d: `M${A[0]} ${A[1]} L${B[0]} ${B[1]} L${C[0]} ${C[1]} Z`, fill: BERRY, 'fill-opacity': .16, stroke: NAVY, 'stroke-width': 2.5, 'stroke-dasharray': '6 5', 'stroke-linejoin': 'round' }, L);
+        this.pill(L, '+' + (a.dg / 1000).toFixed(1) + ' kg', (A[0] + B[0]) / 2, A[1] + 30, 'middle', WCOL);
+        this.pill(L, '+' + fmtPrice(Math.round(y1 - y0)), B[0] + 12, (B[1] + C[1]) / 2 + 5, 'start', PCOL);
+      } else if (a.t === 'probe') {
+        this.drawCross(L, a.g, Math.round(P(a.g)), { color: BERRY, dot: true, op: .85 });
+      }
+    }
+  }
+  /* ---- hover crosshair (practice graph) ---- */
+  setHover(g, c) { this.hoverL.textContent = ''; if (g == null || !this.pw) return; this.drawCross(this.hoverL, g, c, { color: NAVY }); }
+  setProbe(on) {              // the walkthrough graph lets the student slide along the line
+    this.probeOn = !!on;
+    if (this.hit) { this.hit.style.pointerEvents = on ? 'all' : 'none'; this.hit.setAttribute('tabindex', on ? '0' : '-1'); }
+    this.svg.style.touchAction = on ? 'none' : '';
+  }
+  bindInteraction() {
+    const hit = this.hit;
+    const coords = e => {
+      const rc = this.svg.getBoundingClientRect(); const k = this.w / rc.width;
+      const px = (e.clientX - rc.left) * k, py = (e.clientY - rc.top) * k;
+      return [clamp(Math.round((px - this.m.l) / this.pw * X_MAX), 0, X_MAX), clamp(Math.round((this.m.t + this.ph - py) / this.ph * Y_MAX), 0, Y_MAX)];
+    };
+    const emit = (e, phase) => { const [g, c] = coords(e); if (this.onSet) this.onSet(g, c, phase); if (e.pointerType === 'touch' && this.onHover) this.onHover(g, c); };
+    hit.addEventListener('pointerdown', e => {
+      if (this.locked || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      e.preventDefault(); this.dragging = true;
+      try { hit.setPointerCapture(e.pointerId); } catch (err) { }
+      hit.focus({ preventScroll: true }); emit(e, 'down');
+    });
+    hit.addEventListener('pointermove', e => {
+      if (this.dragging && !this.locked) { emit(e, 'move'); if (e.pointerType !== 'touch' && this.onHover) { const [g, c] = coords(e); this.onHover(g, c); } }
+      else if (e.pointerType !== 'touch' && this.onHover) { const [g, c] = coords(e); this.onHover(g, c); }
+    });
+    hit.addEventListener('pointerleave', e => { if (!this.dragging && this.onHover) this.onHover(null); });
+    const end = e => { this.dragging = false; if (e && e.pointerType === 'touch' && this.onHover) this.onHover(null); };
+    hit.addEventListener('pointerup', end); hit.addEventListener('pointercancel', end); hit.addEventListener('lostpointercapture', end);
+    hit.addEventListener('keydown', e => { if (this.onKey) this.onKey(e); });
+  }
+  updateAlt() {
+    const pts = this.pts.length ? T('graph.altPoints', { list: this.pts.map(p => `${fmtKg(p.g)} ${fmtPrice(p.c)}`).join('; ') }) : T('graph.altNone');
+    const ln = this.lineMode !== 'off' ? T('graph.altLine') : '';
+    this.svg.setAttribute('aria-label', T('graph.alt') + pts + ln);
+  }
+}
+
+/* =====================================================================
+   shop
+   ===================================================================== */
+const CUP_G = 12;                 // every cup weighs 0.012 kg; the scale tares it automatically
+const RIM_Y = 258, CUP_BOT = 312, CUP_CX = 210, RIM_L = 155, RIM_R = 265;
+// Visual only: the short cup is full at 0.200 kg; after that the yoghurt is laid down in coils above the rim,
+// each coil a little narrower than the one below, like soft serve. The pour cap stays at 0.700 kg.
+const FILL_G = 200;
+const COIL_T = 17, COIL_STEP = 13;
+const COILS = [57, 48, 39, 30, 21, 13].map((w, k) => ({ w, y: RIM_Y - 6 - k * COIL_STEP, dir: k % 2 ? -1 : 1 }));
+const TIP_W = 7;
+const COIL_SUM = COILS.reduce((s, c) => s + c.w, 0) + TIP_W;
+const GRAV = 2200, PILE_MAX = 16;                // stage units per second squared
+// g = grams per piece, n = pieces per grab, r = piece radius in stage units (large 11, medium 8, small 5)
+const TOPS = [
+  { id: 'mochi', name: 'Mochi balls', g: 12, n: 2, r: 11 },
+  { id: 'lychee', name: 'Lychees', g: 15, n: 1, r: 12 },
+  { id: 'straw', name: 'Strawberry halves', g: 10, n: 2, r: 11 },
+  { id: 'kiwi', name: 'Kiwi slices', g: 8, n: 2, r: 11 },
+  { id: 'mango', name: 'Mango cubes', g: 8, n: 3, r: 8 },
+  { id: 'banana', name: 'Banana slices', g: 6, n: 3, r: 8 },
+  { id: 'gran', name: 'Granola', g: 5, n: 3, r: 8 },
+  { id: 'nata', name: 'Nata de coco', g: 5, n: 3, r: 8 },
+  { id: 'marsh', name: 'Marshmallows', g: 3, n: 4, r: 8 },
+  { id: 'blue', name: 'Blueberries', g: 2, n: 5, r: 5 },
+  { id: 'boba', name: 'Popping boba', g: 3, n: 5, r: 5 },
+  { id: 'cookie', name: 'Cookie crumbs', g: 2, n: 6, r: 5 },
+  { id: 'choc', name: 'Chocolate chips', g: 1, n: 8, r: 5 },
+  { id: 'spr', name: 'Sprinkles', g: 1, n: 8, r: 5 }
+];
+const TOP = Object.fromEntries(TOPS.map(t => [t.id, t]));
+const SPR_COLS = ['#E84A7F', '#3A9BDC', '#E9B100', '#2E9E6B', '#8E5BD6'];
+function pieceSVG(id, v) {
+  v = v || 0;
+  switch (id) {
+    case 'mochi': return '<circle r="10.5" fill="#FFD6E5" stroke="#2B2D42" stroke-width="2"/><circle cx="-3.5" cy="-3.5" r="2.6" fill="#fff"/>';
+    case 'lychee': return '<ellipse rx="10" ry="11.5" fill="#FBF7EE" stroke="#2B2D42" stroke-width="2"/><path d="M-4 -6 q4 3 8 0 M-5 1 q5 3 10 0" fill="none" stroke="#D9CDB8" stroke-width="1.6"/><circle cx="-3.5" cy="-5" r="2.2" fill="#fff"/>';
+    case 'straw': return '<path d="M0 10 C-11 3 -10 -8 0 -7 C10 -8 11 3 0 10Z" fill="#E5383B" stroke="#2B2D42" stroke-width="2"/><path d="M0 5 C-5 2 -5 -3 0 -3 C5 -3 5 2 0 5Z" fill="#FF9A9A"/><path d="M-5 -8 L0 -5 L5 -8" stroke="#2E9E6B" stroke-width="2.4" fill="none" stroke-linecap="round"/>';
+    case 'kiwi': return '<circle r="10" fill="#6E9F35" stroke="#2B2D42" stroke-width="2"/><circle r="7" fill="#B8D96A"/><circle r="2.6" fill="#F4F9E0"/>' + [0, 60, 120, 180, 240, 300].map(a => `<ellipse cx="${(4.6 * Math.cos(a * Math.PI / 180)).toFixed(1)}" cy="${(4.6 * Math.sin(a * Math.PI / 180)).toFixed(1)}" rx="1" ry="0.7" fill="#2B2D42"/>`).join('');
+    case 'mango': return '<rect x="-7" y="-7" width="14" height="14" rx="3" fill="#FFB238" stroke="#2B2D42" stroke-width="2"/><path d="M-3 -4 h5" stroke="#FFD98A" stroke-width="2" stroke-linecap="round"/>';
+    case 'banana': return '<circle r="7.5" fill="#FFF1B8" stroke="#2B2D42" stroke-width="1.8"/><circle cx="-1.8" cy="0" r="0.9" fill="#B08A2E"/><circle cx="1.6" cy="-1.2" r="0.9" fill="#B08A2E"/><circle cx="1" cy="1.8" r="0.9" fill="#B08A2E"/>';
+    case 'gran': return '<path d="M-8 2 L-4 -6 L3 -7 L8 -1 L5 6 L-3 7 Z" fill="#D39B5C" stroke="#2B2D42" stroke-width="1.8" stroke-linejoin="round"/><circle cx="-2" cy="0" r="1.4" fill="#F2D3A6"/><circle cx="3" cy="-2" r="1.2" fill="#F2D3A6"/>';
+    case 'nata': return '<rect x="-6.5" y="-6.5" width="13" height="13" rx="3" fill="#EEF8FF" stroke="#5E97B8" stroke-width="2"/><path d="M-3 -3 h3" stroke="#fff" stroke-width="2" stroke-linecap="round"/>';
+    case 'marsh': return '<rect x="-7" y="-6" width="14" height="12" rx="4.5" fill="#FFFFFF" stroke="#2B2D42" stroke-width="1.8"/><path d="M-6 0 h12" stroke="#FFC2D6" stroke-width="3"/>';
+    case 'blue': return '<circle r="5" fill="#4357AD" stroke="#2B2D42" stroke-width="1.6"/><circle cx="-1.6" cy="-1.6" r="1.1" fill="#fff"/>';
+    case 'boba': return '<circle r="5" fill="#FF7A3D" stroke="#2B2D42" stroke-width="1.6"/><circle cx="-1.6" cy="-1.8" r="1.4" fill="#fff" opacity=".85"/>';
+    case 'cookie': return '<path d="M-5 1 L-2 -4.5 L4 -3.5 L5.5 2 L0 5 Z" fill="#6B4226" stroke="#2B2D42" stroke-width="1.3" stroke-linejoin="round"/>';
+    case 'choc': return '<path d="M-4.5 3.8 L0 -5 L4.5 3.8 Z" fill="#5B3A29" stroke="#2B2D42" stroke-width="1.3" stroke-linejoin="round"/>';
+    case 'spr': return `<rect x="-5" y="-1.4" width="10" height="2.8" rx="1.4" fill="${SPR_COLS[v % SPR_COLS.length]}"/>`;
+  }
+  return '';
+}
+function tubSVG(t) {
+  const s = t.r >= 11 ? 0.62 : t.r >= 8 ? 0.8 : 1;
+  const spots = [[22, 20, -15], [36, 15, 10], [50, 18, 30], [60, 22, -5], [30, 22, 20], [44, 21, -25], [16, 24, 5], [64, 25, 15], [40, 11, 0]];
+  return `<svg viewBox="0 0 80 56" aria-hidden="true" focusable="false">
+    <path d="M7 26 H73 L66 50 Q65 54 61 54 H19 Q15 54 14 50 Z" fill="#7FD8BE" stroke="#2B2D42" stroke-width="3" stroke-linejoin="round"/>
+    <ellipse cx="40" cy="26" rx="33" ry="6" fill="#FFF6EC" stroke="#2B2D42" stroke-width="3"/>
+    ${spots.map(([x, y, r], i) => `<g transform="translate(${x} ${y}) rotate(${r}) scale(${s})">${pieceSVG(t.id, i)}</g>`).join('')}
+  </svg>`;
+}
+function clusterSVG(t, scale) {       // the pieces held in the tongs
+  const sp = Math.min(t.r * 1.5, 13), w = (t.n - 1) * sp / 1.6 + t.r * 2 + 6, h = t.r * 2 + 10;
+  let g = '';
+  for (let i = 0; i < t.n; i++) g += `<g transform="translate(${((i - (t.n - 1) / 2) * sp / 1.6).toFixed(1)} ${i % 2 ? 3 : -2}) rotate(${(i * 37) % 60 - 30})">${pieceSVG(t.id, i)}</g>`;
+  return `<svg viewBox="${-w / 2} ${-h / 2} ${w} ${h}" width="${(w * scale).toFixed(0)}" height="${(h * scale).toFixed(0)}" aria-hidden="true" focusable="false">${g}</svg>`;
+}
+const TONGS_HELD = t => {
+  const sp = Math.min(t.r * 1.5, 13);
+  let g = ''; for (let i = 0; i < t.n; i++) g += `<g transform="translate(${(30 + (i - (t.n - 1) / 2) * sp / 1.6).toFixed(1)} ${64 + (i % 2 ? 3 : -2)}) rotate(${(i * 37) % 60 - 30})">${pieceSVG(t.id, i)}</g>`;
+  return `<svg viewBox="0 0 60 84" aria-hidden="true" focusable="false"><path d="M30 3 L22 58 M30 3 L38 58" stroke="#2B2D42" stroke-width="7" stroke-linecap="round" fill="none"/><path d="M30 3 L22 58 M30 3 L38 58" stroke="#C9D3DD" stroke-width="3.5" stroke-linecap="round" fill="none"/><circle cx="30" cy="5" r="4" fill="#E84A7F" stroke="#2B2D42" stroke-width="2"/>${g}</svg>`;
+};
+function tongsCursor(open) {
+  const a = open ? [6, 26] : [13, 19];
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 32 32"><path d="M16 2 L${a[0]} 29 M16 2 L${a[1]} 29" stroke="#2B2D42" stroke-width="5" stroke-linecap="round" fill="none"/><path d="M16 2 L${a[0]} 29 M16 2 L${a[1]} 29" stroke="#C9D3DD" stroke-width="2.4" stroke-linecap="round" fill="none"/><circle cx="16" cy="3.5" r="3" fill="#E84A7F" stroke="#2B2D42" stroke-width="1.5"/></svg>`;
+  return `url("data:image/svg+xml,${encodeURIComponent(svg)}") 16 29, pointer`;
+}
+
+const SAUCES = [
+  { id: 'csauce', col: '#6B3F2A', dk: '#3E2217', hi: '#9A6448' },
+  { id: 'pb', col: '#C99352', dk: '#8A5E2B', hi: '#E8BE80' },
+  { id: 'strs', col: '#E0314F', dk: '#9E1630', hi: '#FF7F94' },
+  { id: 'caramel', col: '#E39A25', dk: '#A5650C', hi: '#FFC95F' }
+];
+const SAUCE = Object.fromEntries(SAUCES.map(s => [s.id, s]));
+const SAUCE_MAX = 100, SAUCE_RATE = 30;           // grams per cup, grams per second
+const JUG_X = 232, JUG_Y = 146;                  // the jug spout (stage units)
+const nameOf = id => T('item.' + id);
+function jugTubSVG(s) {
+  return `<svg viewBox="0 0 80 56" aria-hidden="true" focusable="false">
+    <path d="M16 12 L24 6 L50 6 L50 46 Q50 52 44 52 L22 52 Q16 52 16 46 Z" fill="#FFFFFF" stroke="#2B2D42" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M50 14 q14 2 12 16 q-2 8 -12 10" fill="none" stroke="#2B2D42" stroke-width="3.5" stroke-linecap="round"/>
+    <path d="M19 12 H50 V22 H19 Z" fill="${s.col}" opacity=".95"/>
+    <rect x="22" y="28" width="24" height="14" rx="3" fill="${s.col}" stroke="#2B2D42" stroke-width="2"/>
+    <path d="M26 33 h8" stroke="${s.hi}" stroke-width="3" stroke-linecap="round"/>
+    <path d="M18 12 Q16 20 20 22" fill="none" stroke="${s.col}" stroke-width="3" stroke-linecap="round"/>
+  </svg>`;
+}
+
+function topsG() { return S.cur.tops.reduce((s, t) => s + t.g, 0); }
+function sauceG() { return S.cur.sauces.reduce((s, d) => s + Math.round(d.g), 0); }
+function netG() { return Math.round(S.cur.yog) + topsG() + sauceG(); }
+function flyingG() { return flying.reduce((s, p) => s + (p.inCup ? p.g : 0), 0); }
+function shopFinished() { return S.cups.length >= MAX_CUPS; }
+function levelY() { return CUP_BOT - 52 * Math.min(1, S.cur.yog / FILL_G); }
+function cupEdges(y) { const k = (y - 258) / 56; return [155 + 12 * k, 265 - 12 * k]; }
+const glazeTh = g => Math.min(7, g * 0.07);       // thickness of the sauce coat (stage units)
+const glazeNow = () => glazeTh(S.cur.glazeG);
+// how far each coil of the mound has been laid down (0 to 1), from the grams poured above the full cup
+function moundProgress() {
+  let a = Math.max(0, S.cur.yog - FILL_G); const total = YOG_MAX - FILL_G;
+  const out = [];
+  for (const c of COILS) { const share = total * c.w / COIL_SUM; out.push(clamp(a / share, 0, 1)); a = Math.max(0, a - share); }
+  out.push(clamp(a / (total * TIP_W / COIL_SUM), 0, 1));
+  return out;
+}
+// the yoghurt surface under x: its height (stage units; smaller = higher) and its layer
+// (-1 = the flat yoghurt in the cup, 0 to 5 = a coil of the mound, 6 = the tip)
+function surf(x) {
+  if (S.cur.yog < FILL_G) return { y: Math.min(levelY(), CUP_BOT - 1), k: -1 };
+  const pr = moundProgress(); let best = RIM_Y - 1, bk = -1;
+  COILS.forEach((c, k) => {
+    const p = pr[k]; if (p <= 0) return;
+    const x1 = CUP_CX - c.dir * c.w, x2 = x1 + c.dir * 2 * c.w * p;
+    if (x >= Math.min(x1, x2) - 2 && x <= Math.max(x1, x2) + 2) { const y = c.y - COIL_T / 2 + 3; if (y <= best) { best = y; bk = k; } }
+  });
+  const tp = pr[COILS.length];
+  if (tp > 0 && Math.abs(x - CUP_CX) < 8) { const y = COILS[COILS.length - 1].y - COIL_T / 2 - 12 * tp; if (y <= best) { best = y; bk = COILS.length; } }
+  return { y: best, k: bk };
+}
+function surfaceY(x) { return surf(x).y; }
+const TIP_LAYER = COILS.length;
+function pieceHtml(t) {
+  const cls = t.fresh && !RM.matches ? 'land' : ''; t.fresh = false;
+  return `<g transform="translate(${t.x.toFixed(1)} ${t.y.toFixed(1)}) rotate(${t.rot})"><g class="${cls}">${pieceSVG(t.id, t.v)}</g></g>`;
+}
+// sauce on the flat yoghurt: a coat above the surface (the yoghurt poured later covers it)
+function baseGlazeHtml(d) {
+  const s = SAUCE[d.sid], th = glazeTh(d.g) + 1.5, ly = d.ly;
+  let top = `M148 ${(ly - th).toFixed(1)}`; for (let x = 148; x < 274; x += 15) top += ' q7.5 -5 15 0';
+  return `<path d="${top} L274 ${(ly + 4).toFixed(1)} L148 ${(ly + 4).toFixed(1)} Z" fill="${s.col}" stroke="${s.dk}" stroke-width="2.5" stroke-linejoin="round"/>`;
+}
+// sauce on a coil or the tip of the mound: a glaze with drips
+function glazeHtml(d) {
+  const s = SAUCE[d.sid], th = glazeTh(d.g); let h = '';
+  if (d.layer === TIP_LAYER) {
+    const top = COILS[COILS.length - 1].y - COIL_T / 2 + 2, hh = 14 * Math.max(0.35, d.p);
+    h += `<path d="M${CUP_CX - 7} ${top + 2} Q${CUP_CX - 3} ${top - hh} ${CUP_CX + 4} ${top - hh - 1} Q${CUP_CX + 1} ${top - hh * 0.4} ${CUP_CX + 7} ${top + 2} Z" fill="${s.col}" stroke="${s.dk}" stroke-width="2.5" stroke-linejoin="round"/>`;
+    h += `<path d="M${CUP_CX - 1} ${top - 2} q0 -${(hh * 0.6).toFixed(1)} 3 -${(hh * 0.8).toFixed(1)}" fill="none" stroke="${s.hi}" stroke-width="2" stroke-linecap="round"/>`;
+    if (d.g >= 8) h += `<path d="M${CUP_CX - 4} ${top + 2} v${(3 + d.g * 0.1).toFixed(1)}" stroke="${s.col}" stroke-width="3.5" stroke-linecap="round"/>`;
+    return h;
+  }
+  const c = COILS[d.layer], x1 = CUP_CX - c.dir * c.w, x2 = CUP_CX + c.dir * c.w;
+  const path = `M${x1} ${c.y + 6} Q${CUP_CX} ${c.y + 14} ${x2} ${c.y + 6}`;
+  const dash = d.p >= 1 ? '' : ` stroke-dasharray="${d.p.toFixed(3)} 2"`;
+  const cap = ' fill="none" stroke-linecap="round" pathLength="1"';
+  h += `<path d="${path}"${dash}${cap} stroke="${s.dk}" stroke-width="${(11 + th * 1.2).toFixed(1)}"/>`;
+  h += `<path d="${path}"${dash}${cap} stroke="${s.col}" stroke-width="${(7 + th * 1.2).toFixed(1)}"/>`;
+  h += `<path d="M${x1} ${c.y + 4} Q${CUP_CX} ${c.y + 12} ${x2} ${c.y + 4}"${dash}${cap} stroke="${s.hi}" stroke-width="2.2" opacity=".8"/>`;
+  const len = Math.min(17, 2 + d.g * 0.16), lo = Math.min(x1, x2) + 3, hi = Math.max(x1, x2) - 3;
+  [[-9, 0.7, 8], [0, 1, 4], [8, 0.55, 14]].forEach(([dx, f, minG]) => {
+    if (d.g < minG) return;
+    const px = clamp(d.x + dx, lo, hi);
+    const inside = d.p >= 1 || ((px - x1) / (x2 - x1)) <= d.p;
+    if (!inside) return;
+    const y0 = c.y + 8 + 3 * Math.sin((px - CUP_CX) / c.w * 1.5);
+    h += `<path d="M${px.toFixed(1)} ${y0.toFixed(1)} v${(len * f).toFixed(1)}" stroke="${s.dk}" stroke-width="6.5" stroke-linecap="round"/>`;
+    h += `<path d="M${px.toFixed(1)} ${y0.toFixed(1)} v${(len * f).toFixed(1)}" stroke="${s.col}" stroke-width="3.5" stroke-linecap="round"/>`;
+  });
+  return h;
+}
+function layerItems(c, layer) {
+  return [...c.tops.filter(t => t.layer === layer).map(t => ({ seq: t.seq, t })), ...c.sauces.filter(d => d.layer === layer && d.g >= 0.5).map(d => ({ seq: d.seq, d }))].sort((a, b) => a.seq - b.seq);
+}
+// the mound is drawn coil by coil; whatever landed on a coil is drawn right after it, so the next coil covers it
+function drawMound() {
+  const g = $('#mound'), c0 = S.cur;
+  if (c0.yog <= FILL_G) { if (g.firstChild) g.textContent = ''; return; }
+  const pr = moundProgress(); let html = '';
+  const items = layer => layerItems(c0, layer).forEach(it => { if (it.d) html += glazeHtml(it.d); });
+  COILS.forEach((c, k) => {
+    const p = pr[k]; if (p <= 0) return;
+    const x1 = CUP_CX - c.dir * c.w, x2 = CUP_CX + c.dir * c.w;
+    const d = `M${x1} ${c.y} Q${CUP_CX} ${c.y + 8} ${x2} ${c.y}`;
+    const dash = p >= 1 ? '' : ` stroke-dasharray="${p.toFixed(3)} 2"`;
+    html += `<path d="${d}" pathLength="1"${dash} fill="none" stroke="#C9B48E" stroke-width="${COIL_T + 5}" stroke-linecap="round"/>`;
+    html += `<path d="${d}" pathLength="1"${dash} fill="none" stroke="#FFFCF5" stroke-width="${COIL_T}" stroke-linecap="round"/>`;
+    html += `<path d="M${x1} ${c.y - 4} Q${CUP_CX} ${c.y + 3} ${x2} ${c.y - 4}" pathLength="1"${dash} fill="none" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" opacity=".9"/>`;
+    items(k);
+  });
+  const tp = pr[COILS.length];
+  if (tp > 0) {
+    const top = COILS[COILS.length - 1].y - COIL_T / 2 + 2, h = 14 * tp;
+    html += `<path d="M${CUP_CX - 7} ${top + 2} Q${CUP_CX - 3} ${top - h} ${CUP_CX + 4} ${top - h - 1} Q${CUP_CX + 1} ${top - h * 0.4} ${CUP_CX + 7} ${top + 2} Z" fill="#FFFCF5" stroke="#C9B48E" stroke-width="2.5" stroke-linejoin="round"/>`;
+    items(TIP_LAYER);
+  }
+  g.innerHTML = html;
+}
+function pileBin(x) { return clamp(Math.floor((x - 150) / 10), 0, 12); }
+
+let bubbleTimer = 0;
+function deny(el) {           // shake a control when the action is not allowed (no shake with reduced motion)
+  if (!el) return;
+  el.classList.remove('deny'); void el.offsetWidth; el.classList.add('deny');
+  clearTimeout(el._dt); el._dt = setTimeout(() => el.classList.remove('deny'), 500);
+}
+function bubble(msg, ok) {
+  const b = $('#bubble'); b.textContent = msg; b.classList.toggle('ok', !!ok); b.hidden = false;
+  b.style.animation = 'none'; b.offsetWidth; b.style.animation = '';
+  clearTimeout(bubbleTimer); bubbleTimer = setTimeout(() => { b.hidden = true; }, 2400);
+  announce(msg);
+}
+function hideBubble() { clearTimeout(bubbleTimer); $('#bubble').hidden = true; }
+
+/* --- the topping and sauce bar: a carousel that loops --- */
+const CAR = { pos: 0, rot: 0, pitch: 120, drag: null, moved: false, anim: 0, n: 0 };
+function carRender() {
+  const tr = $('#tubTrack'); if (!tr.firstElementChild) return;
+  const n = Math.floor(-CAR.pos / CAR.pitch), want = ((n % CAR.n) + CAR.n) % CAR.n;
+  if (want !== CAR.rot) {
+    const f = document.activeElement && tr.contains(document.activeElement) ? document.activeElement : null;
+    let steps = (want - CAR.rot + CAR.n) % CAR.n;
+    while (steps--) tr.appendChild(tr.firstElementChild);
+    CAR.rot = want;
+    if (f && document.activeElement !== f) f.focus({ preventScroll: true });
+  }
+  tr.style.transform = `translateX(${(CAR.pos + n * CAR.pitch).toFixed(1)}px)`;
+}
+function carTo(target, instant) {
+  cancelAnimationFrame(CAR.anim);
+  const from = CAR.pos;
+  if (instant || RM.matches || Math.abs(target - from) < 1) { CAR.pos = target; carRender(); return; }
+  const t0 = performance.now(), dur = 280;
+  const step = now => {
+    const k = Math.min(1, (now - t0) / dur), e = 1 - Math.pow(1 - k, 3);
+    CAR.pos = from + (target - from) * e; carRender();
+    if (k < 1) CAR.anim = requestAnimationFrame(step);
+  };
+  CAR.anim = requestAnimationFrame(step);
+}
+const carSnap = p => Math.round(p / CAR.pitch) * CAR.pitch;
+function carArrow(dir) {          // dir -1: show the items on the left, 1: show the items on the right
+  const w = $('#tubs').clientWidth, step = Math.max(1, Math.floor(w / CAR.pitch) - 1);
+  carTo(carSnap(CAR.pos) - dir * step * CAR.pitch);
+}
+const longName = n => Math.max(...n.split(' ').map(w => w.length)) >= 12 ? ' class="long"' : '';
+function buildTubs() {
+  const tr = $('#tubTrack');
+  const sauces = SAUCES.map(s => `<button class="tub jug" type="button" data-id="${s.id}" data-kind="sauce">${jugTubSVG(s)}<span${longName(nameOf(s.id))}>${nameOf(s.id)}</span></button>`);
+  const tops = TOPS.map(t => `<button class="tub" type="button" data-id="${t.id}" data-kind="top">${tubSVG(t)}<span${longName(nameOf(t.id))}>${nameOf(t.id)}</span></button>`);
+  tr.innerHTML = sauces.concat(tops).join('');
+  CAR.n = SAUCES.length + TOPS.length; CAR.pos = 0; CAR.rot = 0;
+  $$('.tub').forEach(btn => {
+    btn.addEventListener('click', e => pickTopping(btn.dataset.id, e.detail === 0 ? 'key' : lastPointerType));
+    btn.addEventListener('pointerdown', e => { if (e.pointerType !== 'touch') dragFrom = { id: btn.dataset.id, x: e.clientX, y: e.clientY }; });
+  });
+  const wrap = $('#tubs');
+  $('#tubsL').addEventListener('click', () => carArrow(-1));
+  $('#tubsR').addEventListener('click', () => carArrow(1));
+  wrap.addEventListener('scroll', () => { wrap.scrollLeft = 0; });
+  wrap.addEventListener('focusin', e => {            // keep a focused item in view
+    const it = e.target.closest('.tub'); if (!it) return;
+    const wr = wrap.getBoundingClientRect(), ir = it.getBoundingClientRect();
+    if (ir.left < wr.left) carTo(CAR.pos + Math.ceil((wr.left - ir.left) / CAR.pitch) * CAR.pitch, true);
+    else if (ir.right > wr.right + 0.5) carTo(CAR.pos - Math.ceil((ir.right - wr.right) / CAR.pitch) * CAR.pitch, true);
+  });
+  wrap.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    cancelAnimationFrame(CAR.anim);
+    CAR.drag = { id: e.pointerId, x: e.clientX, y: e.clientY, pos: CAR.pos, on: false };
+  });
+  wrap.addEventListener('pointermove', e => {
+    const d = CAR.drag; if (!d || d.id !== e.pointerId) return;
+    const dx = e.clientX - d.x, dy = e.clientY - d.y;
+    if (!d.on) {
+      if (Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) { d.on = true; CAR.moved = true; dragFrom = null; try { wrap.setPointerCapture(e.pointerId); } catch (err) { } }
+      else return;
+    }
+    CAR.pos = d.pos + dx; carRender();
+  });
+  const end = e => {
+    const d = CAR.drag; if (!d || (e && d.id !== e.pointerId)) return;
+    CAR.drag = null;
+    if (d.on) { carTo(carSnap(CAR.pos)); setTimeout(() => { CAR.moved = false; }, 60); }
+  };
+  wrap.addEventListener('pointerup', end); wrap.addEventListener('pointercancel', end);
+  wrap.addEventListener('click', e => { if (CAR.moved) { e.stopPropagation(); e.preventDefault(); } }, true);
+  carRender();
+}
+let lastPointerType = 'mouse', dragFrom = null;
+function toppingBlock(t) {
+  const c = S.cur;
+  if (c.phase === 'empty') return shopFinished() ? T('shop.full', { max: MAX_CUPS }) : T('shop.needCup');
+  if (c.phase === 'taring') return T('shop.waitReady');
+  if (c.phase !== 'tared') return shopFinished() ? T('shop.full', { max: MAX_CUPS }) : T('shop.finished');
+  if (c.pouring) return T('shop.letGoLever');
+  if (c.sauceOn) return T('shop.letGoJug');
+  if (c.grabs >= MAX_SCOOPS) return T('shop.enoughTops');
+  if (t && netG() + flyingG() + t.n * t.g > NET_MAX) return T('shop.cupFullTops');
+  return '';
+}
+function sauceBlock() {
+  const c = S.cur;
+  if (c.phase === 'empty') return shopFinished() ? T('shop.full', { max: MAX_CUPS }) : T('shop.needCup');
+  if (c.phase === 'taring') return T('shop.waitReady');
+  if (c.phase !== 'tared') return shopFinished() ? T('shop.full', { max: MAX_CUPS }) : T('shop.finished');
+  if (c.pouring) return T('shop.letGoLever');
+  if (sauceG() >= SAUCE_MAX) return T('sauce.enough');
+  if (netG() + flyingG() >= NET_MAX) return T('shop.cupFull');
+  return '';
+}
+const itemBlock = id => SAUCE[id] ? sauceBlock() : toppingBlock(TOP[id]);
+function pickTopping(id, how) {
+  const sauce = !!SAUCE[id];
+  const why = itemBlock(id);
+  if (why) { bubble(why); deny(document.querySelector(`.tub[data-id="${id}"]`)); return; }
+  if (S.cur.sauceOn) sauceStop();
+  S.held = { id, how, kind: sauce ? 'sauce' : 'top' };
+  renderHeld();
+  if (how === 'key') { $('#cupHit').focus({ preventScroll: true }); announce(sauce ? T('sr.holdingJug', { name: nameOf(id).toLowerCase() }) : T('sr.holding', { name: nameOf(id).toLowerCase() })); }
+  else if (how !== 'mouse' && !sauce) bubble(T('shop.tapDrop'));
+}
+function dropHeld() { if (!S.held) return; if (S.cur.sauceOn) sauceStop(); S.held = null; renderHeld(); }
+function renderHeld() {
+  const h = S.held, shop = $('#scr-shop'), sauce = !!h && h.kind === 'sauce';
+  shop.classList.toggle('holding', !!h && !sauce);
+  $$('.tub').forEach(b => b.classList.toggle('picked', !!h && b.dataset.id === h.id));
+  $('#cupHit').classList.toggle('target', !!h);
+  const follow = $('#follow'), held = $('#held');
+  if (h && !sauce && h.how === 'mouse') {
+    const k = $('#stage').clientWidth / 420 || 1;
+    follow.innerHTML = clusterSVG(TOP[h.id], k); follow.hidden = false; held.hidden = true;
+    if (lastXY) moveFollow(lastXY.x, lastXY.y);
+  } else if (h && !sauce) { held.innerHTML = TONGS_HELD(TOP[h.id]); held.hidden = false; follow.hidden = true; }
+  else { held.hidden = true; follow.hidden = true; }
+  $('#cupHit').setAttribute('aria-label', !h ? T('aria.cupHit') : sauce ? T('aria.cupHitSauce', { name: nameOf(h.id).toLowerCase() }) : T('aria.cupHitDrop', { name: nameOf(h.id).toLowerCase() }));
+  updateJug(); renderShop();
+}
+let lastXY = null;
+function moveFollow(x, y) { const f = $('#follow'); const r = f.firstElementChild; const w = r ? r.getAttribute('width') : 26; f.style.transform = `translate(${x - w / 2}px, ${y - 2}px)`; }
+
+/* --- toppings fall under gravity; only pieces that land in the cup count --- */
+let flying = [], flyRAF = 0, batch = null;
+function release(x, y) {
+  const h = S.held; if (!h || h.kind === 'sauce') return;
+  const t = TOP[h.id]; const why = toppingBlock(t);
+  if (why) { bubble(why); dropHeld(); return; }
+  const c = S.cur; c.grabs++;
+  const now = performance.now(), sp = Math.min(t.r * 1.5, 13);
+  batch = { name: nameOf(t.id), landed: 0, missed: 0, key: h.how === 'key', id: h.id };
+  for (let i = 0; i < t.n; i++) {
+    const px = x + (i - (t.n - 1) / 2) * sp + (Math.random() - 0.5) * 4;
+    const inCup = px > RIM_L + 3 && px < RIM_R - 3;
+    const y0 = inCup ? Math.min(y, surfaceY(px) - 30) : Math.min(y, 380);
+    flying.push({ id: t.id, g: t.g, r: t.r, x: px, y0, y: y0, t0: now + i * 70, rot: randInt(-40, 40), v: randInt(0, 4), inCup });
+  }
+  S.held = null; renderHeld();
+  if (RM.matches) settleAll();
+  else if (!flyRAF) flyRAF = requestAnimationFrame(flyTick);
+}
+function landingY(p) { return surfaceY(p.x) - (Math.min(S.cur.pile[pileBin(p.x)], PILE_MAX) + p.r * 0.8) - glazeNow(); }
+function land(p) {
+  // a piece rolls to the lowest nearby spot so the pile spreads and builds up across the cup
+  const c = S.cur, bin = clamp(pileBin(p.x), 1, 11);
+  let best = bin;
+  for (let d = -3; d <= 3; d++) { const b2 = bin + d; if (b2 >= 1 && b2 <= 11 && c.pile[b2] < c.pile[best] - 1) best = b2; }
+  let x = best === pileBin(p.x) ? p.x : 150 + best * 10 + 5 + (Math.random() - 0.5) * 6;
+  const off = Math.min(c.pile[best], PILE_MAX) + p.r * 0.8;
+  const yHere = surfaceY(x) - off - glazeNow();
+  if (yHere > RIM_Y + 2) { const [a, b] = cupEdges(Math.min(yHere, 312)); x = clamp(x, a + p.r, b - p.r); }
+  const sf = surf(x);
+  c.pile[best] += p.r * 0.8;
+  if (best > 1) c.pile[best - 1] += p.r * 0.3;
+  if (best < 11) c.pile[best + 1] += p.r * 0.3;
+  // the piece stays exactly where it lands; yoghurt poured later covers it (layer = the surface it rests on)
+  c.tops.push({ id: p.id, g: p.g, x, y: sf.y - off - glazeNow(), layer: sf.k, seq: ++c.seq, rot: p.rot, v: p.v, fresh: true });
+  if (batch) batch.landed++;
+}
+function flyTick(now) {
+  flyRAF = 0;
+  const keep = []; let changed = false; let html = '';
+  for (const p of flying) {
+    const t = Math.max(0, (now - p.t0) / 1000);
+    p.y = p.y0 + 0.5 * GRAV * t * t;
+    if (p.inCup && p.y >= landingY(p)) { land(p); changed = true; continue; }
+    if (!p.inCup && p.y >= 392) { if (batch) batch.missed++; continue; }
+    keep.push(p);
+    if (now >= p.t0) html += `<g transform="translate(${p.x.toFixed(1)} ${p.y.toFixed(1)}) rotate(${p.rot})">${pieceSVG(p.id, p.v)}</g>`;
+  }
+  flying = keep; $('#flyG').innerHTML = html;
+  if (changed) { drawCup(); drawLCD(); }
+  if (flying.length) flyRAF = requestAnimationFrame(flyTick);
+  else finishBatch();
+}
+function settleAll() {
+  for (const p of flying) { if (p.inCup) land(p); else if (batch) batch.missed++; }
+  flying = []; $('#flyG').innerHTML = '';
+  drawCup(); drawLCD(); finishBatch();
+}
+function finishBatch() {
+  renderShop();
+  if (!batch) return;
+  const b = batch; batch = null;
+  if (b.missed) bubble(T('shop.missed', { n: b.missed }));
+  announce(b.missed ? T('sr.landedMissed', { n: b.landed, name: b.name.toLowerCase(), m: b.missed, kg: fmtKg(netG()) }) : T('sr.landed', { n: b.landed, name: b.name.toLowerCase(), kg: fmtKg(netG()) }));
+  if (b.key) { const t = document.querySelector(`.tub[data-id="${b.id}"]`); if (t) t.focus({ preventScroll: true }); }
+}
+function stopFlying() { if (flyRAF) cancelAnimationFrame(flyRAF); flyRAF = 0; flying = []; batch = null; $('#flyG').innerHTML = ''; }
+
+/* --- pouring yoghurt (the nozzle follows the coil that is being laid) --- */
+function pourAmount(t) { return t < 0.3 ? 100 * t * t : 9 + 60 * (t - 0.3); }   // grams after t seconds (60 g/s, eased in over 0.3 s)
+function leverBlock() {
+  const c = S.cur;
+  if (c.phase === 'empty') return shopFinished() ? T('shop.full', { max: MAX_CUPS }) : T('shop.needCup');
+  if (c.phase === 'taring') return T('shop.waitReady');
+  if (c.phase !== 'tared') return T('shop.finished');
+  if (c.sauceOn) return T('shop.letGoJug');
+  if (c.yog >= YOG_MAX || netG() + flyingG() >= NET_MAX) return T('shop.cupFull');
+  return '';
+}
+let nozDx = 0, nozRAF = 0, nozLast = 0;
+function nozTarget() {
+  const c = S.cur; if (c.yog <= FILL_G) return 0;
+  const pr = moundProgress();
+  for (let k = 0; k < COILS.length; k++) if (pr[k] < 1) { const cl = COILS[k]; return -cl.dir * cl.w + cl.dir * 2 * cl.w * pr[k]; }
+  return 0;
+}
+function updateStream() {
+  $('#nozzle').setAttribute('transform', `translate(${nozDx.toFixed(1)} 0)`);
+  $('#stream').setAttribute('height', Math.max(8, surfaceY(CUP_CX + nozDx) - 132).toFixed(1));
+}
+function nozLoop(now) {
+  nozRAF = 0;
+  const c = S.cur, tgt = c.pouring ? nozTarget() : 0;
+  const dt = nozLast ? Math.min(0.05, (now - nozLast) / 1000) : 0.016; nozLast = now;
+  nozDx = RM.matches ? tgt : nozDx + (tgt - nozDx) * (1 - Math.exp(-dt * 16));
+  if (!c.pouring && Math.abs(nozDx) < 0.4) nozDx = 0;
+  updateStream();
+  if (c.pouring || nozDx !== 0) nozRAF = requestAnimationFrame(nozLoop); else nozLast = 0;
+}
+function nozKick() { if (!nozRAF) nozRAF = requestAnimationFrame(nozLoop); }
+function pourStart() {
+  const c = S.cur; const why = leverBlock();
+  if (why) { bubble(why); return; }
+  if (c.pouring) return;
+  dropHeld();
+  c.pouring = true; c.pourT0 = performance.now(); c.yog0 = c.yog;
+  $('#lever').classList.add('down'); $('#stream').setAttribute('visibility', 'visible');
+  nozKick();
+  requestAnimationFrame(pourTick);
+}
+function pourTick(now) {
+  const c = S.cur; if (!c.pouring) return;
+  const t = Math.max(0, (now - c.pourT0) / 1000);
+  const cap = Math.min(YOG_MAX, NET_MAX - topsG() - sauceG() - flyingG());
+  const y = c.yog0 + pourAmount(t);
+  if (y >= cap) { c.yog = cap; pourStop(); bubble(T('shop.cupFull')); return; }
+  c.yog = y; drawCup(); drawLCD();
+  requestAnimationFrame(pourTick);
+}
+function pourStop() {
+  const c = S.cur; if (!c.pouring) return;
+  c.pouring = false; c.yog = Math.round(c.yog);
+  // more yoghurt now covers what was on the old surface: new toppings start a fresh pile
+  if (c.yog - c.yog0 >= 3) { c.pile.fill(0); c.glazeG = 0; c.seq++; }
+  $('#lever').classList.remove('down'); $('#stream').setAttribute('visibility', 'hidden');
+  nozKick();
+  drawCup(); drawLCD(); renderShop();
+  announce(T('sr.reads', { kg: fmtKg(netG()) }));
+}
+
+/* --- pouring sauce from the jug (hold on the cup to pour) --- */
+function updateJug() {
+  const h = S.held, c = S.cur, j = $('#jug'), st = $('#sauceStream');
+  const on = !!h && h.kind === 'sauce';
+  j.setAttribute('visibility', on ? 'visible' : 'hidden');
+  if (!on) { st.setAttribute('visibility', 'hidden'); return; }
+  const s = SAUCE[h.id];
+  $('#jugLabel').setAttribute('fill', s.col); $('#jugLabelHi').setAttribute('stroke', s.hi);
+  j.style.transform = `translate(${JUG_X}px, ${JUG_Y}px) rotate(${c.sauceOn ? -64 : -24}deg)`;
+  if (c.sauceOn) {
+    const top = surfaceY(JUG_X) - glazeNow();
+    st.setAttribute('x', JUG_X - 4); st.setAttribute('y', JUG_Y + 2); st.setAttribute('width', 8);
+    st.setAttribute('height', Math.max(6, top - JUG_Y - 2).toFixed(1));
+    st.setAttribute('fill', s.col); st.setAttribute('stroke', s.dk); st.setAttribute('visibility', 'visible');
+  } else st.setAttribute('visibility', 'hidden');
+}
+function sauceStart() {
+  const c = S.cur, h = S.held; if (!h || h.kind !== 'sauce' || c.sauceOn) return;
+  const why = sauceBlock(); if (why) { bubble(why); deny($('#cupHit')); return; }
+  const sf = surf(JUG_X), last = c.sauces[c.sauces.length - 1];
+  let d;
+  if (last && last.sid === h.id && last.seq === c.seq) d = last;
+  else { d = { sid: h.id, g: 0, seq: ++c.seq, layer: sf.k, p: sf.k < 0 ? 1 : moundProgress()[sf.k], ly: levelY(), x: JUG_X }; c.sauces.push(d); }
+  c.dep = d; c.sauceOn = true; c.sauceT0 = performance.now(); c.sauce0 = d.g;
+  updateJug();
+  requestAnimationFrame(sauceTick);
+}
+function sauceTick(now) {
+  const c = S.cur; if (!c.sauceOn) return;
+  const d = c.dep, t = Math.max(0, (now - c.sauceT0) / 1000);
+  const others = c.sauces.reduce((s, x) => x === d ? s : s + Math.round(x.g), 0);
+  const capJug = SAUCE_MAX - others, capNet = NET_MAX - Math.round(c.yog) - topsG() - flyingG() - others;
+  const cap = Math.min(capJug, capNet);
+  const g = c.sauce0 + (t < 0.2 ? SAUCE_RATE * t * t / 0.4 : SAUCE_RATE * (t - 0.1));
+  c.glazeG += Math.max(0, Math.min(g, cap) - d.g);
+  if (g >= cap) { d.g = cap; const msg = capJug <= capNet ? T('sauce.enough') : T('shop.cupFull'); sauceStop(); bubble(msg); return; }
+  d.g = g; drawCup(); drawLCD();
+  requestAnimationFrame(sauceTick);
+}
+function sauceStop() {
+  const c = S.cur; if (!c.sauceOn) return;
+  c.sauceOn = false;
+  const d = c.dep; c.dep = null;
+  if (d) { d.g = Math.round(d.g); if (d.g <= 0) c.sauces = c.sauces.filter(x => x !== d); }
+  drawCup(); drawLCD(); updateJug(); renderShop();
+  announce(T('sr.reads', { kg: fmtKg(netG()) }));
+}
+
+/* --- cup drawing --- */
+function drawCup() {
+  const c = S.cur;
+  $('#cupG').setAttribute('visibility', c.phase === 'empty' ? 'hidden' : 'visible');
+  const ly = levelY();
+  if (c.yog > 0.5) {
+    let wave = `M150 ${ly.toFixed(1)}`; for (let x = 150; x < 272; x += 15) wave += ' q7.5 -5 15 0';
+    $('#yog').setAttribute('d', wave + ' L272 320 L150 320 Z');
+    $('#yogTop').setAttribute('d', wave);
+  } else { $('#yog').setAttribute('d', ''); $('#yogTop').setAttribute('d', ''); }
+  drawMound();
+  // sauce on the flat yoghurt is a stripe that stays visible; toppings are drawn in front of the yoghurt, so they always show
+  let bs = '', ft = '';
+  layerItems(c, -1).forEach(it => { if (it.d) bs += baseGlazeHtml(it.d); });
+  [...c.tops].sort((a, b) => a.seq - b.seq).forEach(t => { ft += pieceHtml(t); });
+  $('#baseSauce').innerHTML = bs; $('#topsG').innerHTML = ft;
+  updateStream(); updateJug();
+}
+function drawLCD() {
+  const c = S.cur;
+  let txt;
+  if (c.phase === 'taring') txt = c.lcdMsg || '...';
+  else if (c.phase === 'empty' || c.phase === 'leaving') txt = fmtKg(0);
+  else txt = fmtKg(netG());
+  $('#lcdText').textContent = txt;
+  const frozen = c.phase === 'done' || c.phase === 'revealed';
+  $('#lcd').setAttribute('fill', frozen ? '#FDE3EC' : '#D7F0E2');
+  $('#lcd').setAttribute('stroke', frozen ? BERRY : NAVY);
+}
+
+/* --- steps --- */
+let tareTimers = [];
+function clearTareTimers() { tareTimers.forEach(clearTimeout); tareTimers = []; }
+function placeCup() {
+  const c = S.cur;
+  if (c.phase !== 'empty' || shopFinished()) { if (shopFinished()) { bubble(T('shop.full', { max: MAX_CUPS })); deny($('#cupStack')); } return; }
+  c.cupG = CUP_G; c.phase = 'taring'; c.lcdMsg = '.';
+  const cg = $('#cupG');
+  if (!RM.matches) { cg.classList.add('notrans', 'away-left'); cg.getBoundingClientRect(); cg.classList.remove('notrans'); requestAnimationFrame(() => cg.classList.remove('away-left')); }
+  drawCup(); drawLCD(); renderShop();
+  announce(T('sr.cupOn'));
+  $('#lever').focus({ preventScroll: true });
+  // the scale tares the cup by itself: "." ".." "..." then "Ready", then 0.000 kg
+  const step = (ms, fn) => tareTimers.push(setTimeout(fn, ms));
+  step(300, () => { c.lcdMsg = '..'; drawLCD(); });
+  step(600, () => { c.lcdMsg = '...'; drawLCD(); });
+  step(950, () => { c.lcdMsg = T('lcd.ready'); drawLCD(); });
+  step(1600, () => {
+    if (S.cur !== c || c.phase !== 'taring') return;
+    c.phase = 'tared'; c.lcdMsg = null; c.yog = 0;
+    drawLCD(); renderShop(); debugRender();
+    announce(T('sr.ready'));
+  });
+}
+function done() {
+  const c = S.cur; if (c.phase !== 'tared') return;
+  pourStop(); dropHeld();
+  if (flying.length) { bubble(T('shop.waitLand')); deny($('#primary')); return; }
+  if (netG() < DONE_MIN) { bubble(T('shop.takeMore')); deny($('#primary')); return; }
+  c.phase = 'done'; c.finalG = netG();
+  drawLCD(); renderShop();
+  announce(T('sr.cupWeighs', { kg: fmtKg(c.finalG) }));
+}
+let regBusy = false;
+function ringUp(price) {     // visual only: the drawer opens and the display flickers, then shows the exact price
+  const t = $('#regText'), drawer = $('#regDrawer'), burst = $('#regBurst');
+  if (RM.matches) { t.textContent = fmtPrice(price); t.setAttribute('fill', '#7CFFB2'); drawer.classList.add('open'); return; }
+  regBusy = true; drawer.classList.add('open');
+  t.setAttribute('fill', '#7CFFB2');
+  const frames = ['$88.88', '', '$88.88', ''];
+  frames.forEach((f, i) => setTimeout(() => { if (regBusy) t.textContent = f; }, i * 90));
+  setTimeout(() => {
+    regBusy = false; t.textContent = fmtPrice(price);
+    burst.classList.remove('ding'); burst.getBoundingClientRect(); burst.classList.add('ding');
+  }, 400);
+}
+function reveal() {
+  const c = S.cur; if (c.phase !== 'done') return;
+  const g = c.finalG, price = priceFor(g);
+  const near = S.cups.some(p => Math.abs(p.g - g) <= 50);
+  S.cups.push({ n: S.cups.length + 1, g, c: price, cupG: c.cupG, yogG: Math.round(c.yog), topG: topsG(), sauceG: sauceG(), scoops: c.tops.length });
+  c.phase = 'revealed';
+  S.hint = near ? T('shop.hint') : '';
+  if (S.cups.length >= MAX_CUPS) S.unlocked = Math.max(S.unlocked, 2);
+  if (S.cups.length === 1 && !S.panelOpen) { S.panelOpen = true; renderPanel(); }
+  updateCupGraphs(S.cups.length - 1);
+  renderReceipt(true); drawLCD(); ringUp(price); renderShop(); renderTopbar(); debugRender();
+  announce(T('sr.costs', { price: fmtPrice(price) }) + (S.hint ? ' ' + S.hint : ''));
+}
+function nextCup() {
+  const c = S.cur; if (c.phase !== 'revealed' || shopFinished()) return;
+  c.phase = 'leaving'; renderShop(); drawLCD();
+  const cg = $('#cupG');
+  const finish = () => {
+    S.cur = emptyCup(); S.hint = '';
+    cg.classList.add('notrans'); cg.classList.remove('away-right'); cg.getBoundingClientRect(); cg.classList.remove('notrans');
+    drawCup(); drawLCD(); renderShop(); debugRender();
+    announce(T('sr.scaleEmpty'));
+  };
+  if (RM.matches) finish();
+  else { cg.classList.add('away-right'); setTimeout(finish, 470); }
+}
+function primaryAction() {
+  const p = S.cur.phase;
+  if (p === 'empty') { if (shopFinished()) go('graph'); else placeCup(); }
+  else if (p === 'tared') done();
+  else if (p === 'done') reveal();
+  else if (p === 'revealed') { if (shopFinished()) go('graph'); else nextCup(); }
+}
+
+let lastInstr = '';
+function setInstr(el, text) { if (el.textContent !== text) el.textContent = text; }
+function renderShop() {
+  const c = S.cur, n = S.cups.length, fin = shopFinished();
+  const prim = $('#primary');
+  let label = '', show = true, dis = false, instr = '', result = '';
+  switch (c.phase) {
+    case 'empty':
+      if (fin) { label = T('shop.btn.seeGraph'); instr = T('shop.full', { max: MAX_CUPS }); }
+      else { label = T('shop.btn.getCup'); instr = T('shop.in.empty'); }
+      break;
+    case 'taring': show = false; instr = T('shop.waitReady'); break;
+    case 'tared':
+      label = T('shop.btn.done'); dis = netG() < DONE_MIN || c.pouring || c.sauceOn || flying.length > 0;
+      instr = netG() < DONE_MIN ? T('shop.in.pour') : S.held ? (S.held.kind === 'sauce' ? T('shop.in.holdSauce') : T('shop.in.holdTop')) : T('shop.in.add');
+      break;
+    case 'done': label = T('shop.btn.reveal'); instr = T('shop.in.reveal'); result = T('shop.res.weighs', { kg: fmtKg(c.finalG) }); break;
+    case 'revealed': {
+      const last = S.cups[n - 1];
+      label = fin ? T('shop.btn.seeGraph') : T('shop.btn.next');
+      instr = fin ? T('shop.full', { max: MAX_CUPS }) : T('shop.in.revealed');
+      result = T('shop.res.costs', { price: fmtPrice(last.c) });
+      break;
+    }
+    case 'leaving': label = T('shop.btn.next'); dis = true; instr = T('shop.in.empty'); break;
+  }
+  prim.hidden = !show; prim.textContent = label;
+  prim.setAttribute('aria-disabled', dis ? 'true' : 'false');
+  setInstr($('#shopInstr'), instr);
+  $('#result').innerHTML = '';
+  if (result) { const s = document.createElement('span'); s.textContent = result; $('#result').appendChild(s); }
+  if (S.hint && c.phase === 'revealed') { const h = document.createElement('span'); h.className = 'hint'; h.textContent = S.hint; $('#result').appendChild(h); }
+  const lever = $('#lever'), lb = leverBlock();
+  lever.setAttribute('aria-disabled', (lb && !c.pouring) ? 'true' : 'false');
+  lever.title = c.phase === 'taring' ? T('shop.leverWait') : '';
+  lever.classList.toggle('invite', c.phase === 'tared' && netG() === 0 && !c.pouring);
+  $$('.tub').forEach(b => { const why = itemBlock(b.dataset.id); b.setAttribute('aria-disabled', why ? 'true' : 'false'); b.title = why; b.setAttribute('aria-label', `${nameOf(b.dataset.id)}${why ? ' (' + why + ')' : ''}`); });
+  const stack = $('#cupStack');
+  stack.setAttribute('aria-disabled', (c.phase === 'empty' && !fin) ? 'false' : 'true');
+  stack.classList.toggle('invite', c.phase === 'empty' && !fin && n === 0);
+  $('#cupHit').hidden = c.phase === 'empty' || c.phase === 'leaving';
+  if (!regBusy) {
+    const shown = c.phase === 'revealed' ? fmtPrice(S.cups[n - 1].c) : '$--.--';
+    if ($('#regText').textContent !== shown) $('#regText').textContent = shown;
+    $('#regText').setAttribute('fill', c.phase === 'revealed' ? '#7CFFB2' : '#3F8F68');
+    $('#regDrawer').classList.toggle('open', c.phase === 'revealed');
+  }
+  if (c.phase === 'done' && document.activeElement === document.body) prim.focus({ preventScroll: true });
+  debugRender();
+}
+function renderReceipt(flashLast) {
+  const tb = $('#receiptBody');
+  if (!S.cups.length) { tb.innerHTML = `<tr><td colspan="3" class="empty-note">${T('receipt.none')}</td></tr>`; return; }
+  tb.innerHTML = S.cups.map((p, i) => `<tr${flashLast && i === S.cups.length - 1 ? ' class="new"' : ''}><td>${T('receipt.cup', { n: p.n })}</td><td>${fmtKg(p.g)}</td><td>${fmtPrice(p.c)}</td></tr>`).join('');
+}
+function renderPanel() {
+  const open = !NARROW.matches || S.panelOpen;
+  $('#sidePanel').hidden = !open;
+  const t = $('#panelToggle');
+  t.setAttribute('aria-expanded', open ? 'true' : 'false');
+  t.textContent = open ? T('panel.hide') : T('panel.show');
+  if (open) miniG.resize(true);
+}
+function cupPoints() { return S.cups.map(p => ({ g: p.g, c: p.c, label: T('graph.pointLabel', { n: p.n, kg: fmtKg(p.g), price: fmtPrice(p.c) }) })); }
+function updateCupGraphs(animIdx) {
+  miniG.setPoints(S.cups.map(p => ({ g: p.g, c: p.c, label: `(${fmtKg(p.g)}, ${fmtPrice(p.c)})` })), animIdx);
+  fullG.setPoints(cupPoints());
+  pracG.setPoints(cupPoints());
+}
+
+/* =====================================================================
+   graphScreen: a guided walkthrough of the graph
+   ===================================================================== */
+const GSTEPS = ['axes', 'read', 'draw', 'constant', 'gradient', 'explore'];
+const eqBase = () => (S.rule.baseC / 100).toFixed(2);
+function gStepContent(id) {
+  const r = S.rule, c1 = S.cups[0];
+  switch (id) {
+    case 'axes': return { title: T('g.axes.title'), instr: T('g.axes.instr'), paras: [T('g.axes.1'), T('g.axes.2'), T('g.axes.3')] };
+    case 'read': return { title: T('g.read.title'), instr: T('g.read.instr'), paras: [T('g.read.1'), T('g.read.2', { kg: fmtKg(c1.g) }), T('g.read.3', { price: fmtPrice(c1.c) })] };
+    case 'draw': return { title: T('g.draw.title'),
+      instr: S.lineDrawn ? (S.gDrawing ? T('g.draw.instrBusy') : T('g.draw.instrDone')) : T('g.draw.instr'),
+      paras: S.lineDrawn ? [T('g.draw.done1'), T('g.draw.done2'), T('g.draw.done3')] : [T('g.draw.pre1'), T('g.draw.pre2')] };
+    case 'constant': return { title: T('g.constant.title'), instr: T('g.constant.instr'), eq: 1,
+      paras: [T('g.constant.1'), T('g.constant.eq', { base: eqBase(), rate: r.rate }), T('g.constant.2'), T('g.constant.3', { base: eqBase() }), T('g.constant.4', { price: fmtPrice(r.baseC) })] };
+    case 'gradient': return { title: T('g.gradient.title'), instr: T('g.gradient.instr'),
+      paras: [T('g.gradient.1', { rate: r.rate }), T('g.gradient.2', { rate: r.rate }), T('g.gradient.3', { price: fmtPrice(r.rate * 10) })] };
+    case 'explore': return { title: T('g.explore.title'), instr: T('g.explore.instr'), paras: [T('g.explore.1'), T('g.explore.2')] };
+  }
+}
+function gAnn(id) {
+  const r = S.rule;
+  if (id === 'axes') return { ann: [{ t: 'axes' }], guides: [], marks: [], line: false };
+  if (id === 'read') { const c = S.cups[0]; return { ann: [{ t: 'ring', g: c.g, c: c.c }], guides: [[c.g, c.c, 0, c.c], [c.g, c.c, c.g, 0]], marks: [{ axis: 'x', g: c.g, label: fmtKg(c.g) }, { axis: 'y', c: c.c, label: fmtPrice(c.c) }], line: false }; }
+  if (id === 'draw') return { ann: [], guides: [], marks: [], line: S.lineDrawn };
+  if (id === 'constant') return { ann: [{ t: 'intercept', c: r.baseC }], guides: [], marks: [], line: true };
+  if (id === 'gradient') return { ann: [{ t: 'tri', g: 400, dg: 100 }], guides: [], marks: [], line: true };
+  return { ann: [{ t: 'probe', g: S.gProbeG }], guides: [], marks: [], line: true };
+}
+function renderGraphScreen() {
+  const id = GSTEPS[S.gStep], c = gStepContent(id), a = gAnn(id);
+  setInstr($('#graphPrompt'), c.instr);
+  $('#gStepCount').textContent = T('g.stepCount', { n: S.gStep + 1, total: GSTEPS.length });
+  $('#gStepTitle').textContent = c.title;
+  $('#gStepBody').innerHTML = c.paras.map((p, i) => `<p${c.eq && i === 1 ? ' class="eq"' : ''}>${rich(p)}</p>`).join('');
+  const last = S.gStep === GSTEPS.length - 1, drawStep = id === 'draw';
+  $('#drawLineBtn').hidden = !(drawStep && !S.lineDrawn);
+  $('#gNext').hidden = last || (drawStep && (!S.lineDrawn || S.gDrawing));
+  $('#gBack').disabled = false;
+  $('#toPracticeBtn').hidden = !last;
+  $('#gProbe').hidden = !last;
+  fullG.resize();
+  fullG.setAnn(a.ann); fullG.setGuides(a.guides); fullG.setMarks(a.marks);
+  if (!a.line && fullG.lineMode !== 'off') fullG.setLine('off');
+  else if (a.line && fullG.lineMode === 'off') fullG.setLine('on');
+  fullG.setProbe(last);
+  if (last) updateProbe(false);
+}
+function gGo(n) {
+  if (n < 0) { go('shop'); return; }
+  S.gStep = clamp(n, 0, GSTEPS.length - 1);
+  renderGraphScreen();
+  const vis = ['#gNext', '#drawLineBtn', '#toPracticeBtn'].map($).find(b => !b.hidden);
+  if (vis) vis.focus({ preventScroll: true });
+}
+function drawTheLine() {
+  if (S.lineDrawn) return;
+  S.lineDrawn = true; S.unlocked = Math.max(S.unlocked, 3); S.gDrawing = !RM.matches;
+  fullG.setLine('draw');
+  renderGraphScreen(); renderTopbar();
+  announce(T('sr.lineDrawn'));
+  if (S.gDrawing) setTimeout(() => { S.gDrawing = false; if (S.stage === 'graph' && GSTEPS[S.gStep] === 'draw') { renderGraphScreen(); $('#gNext').focus({ preventScroll: true }); } }, 1800);
+  else $('#gNext').focus({ preventScroll: true });
+}
+// the student slides along the line to see weight and price pairs
+function updateProbe(speak) {
+  const g = S.gProbeG, p = Math.round(S.rule.baseC + S.rule.rate * g / 10);
+  $('#gProbe').innerHTML = `<span class="pl">${rich(T('g.probe.1', { kg: fmtKg(g) }))}</span><span class="pl">${rich(T('g.probe.2', { price: fmtPrice(p) }))}</span>`;
+  fullG.setAnn([{ t: 'probe', g }]);
+  if (speak) announce(T('sr.probe', { kg: fmtKg(g), price: fmtPrice(p) }));
+}
+function probeSet(g, speak) { S.gProbeG = clamp(Math.round(g / 10) * 10, 0, X_MAX); updateProbe(speak); }
+function probeKey(e) {
+  const d = { ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 }[e.key]; if (!d) return;
+  e.preventDefault(); probeSet(S.gProbeG + d * (e.shiftKey ? 100 : 20), true);
+}
+
+/* =====================================================================
+   practice: four questions, two from weight to price, then two from price to weight
+   ===================================================================== */
+function P() { return S.practice; }
+const typeFor = n => n < 2 ? 1 : 2;               // question n (0 to 3): 1 = weight to price, 2 = price to weight
+function newQuestion() {
+  const pr = P(), type = typeFor(pr.answered); pr.type = type;
+  const avoid = S.cups.map(c => c.g);
+  const pool = () => { const a = []; for (let g = 100; g <= 950; g += 10) if (!pr.used.has(g) && !avoid.some(x => Math.abs(x - g) <= 30)) a.push(g); return a; };
+  let cands = pool(); if (!cands.length) { pr.used.clear(); cands = pool(); }
+  const g = cands[randInt(0, cands.length - 1)]; pr.used.add(g);
+  pr.q = { type, g, c: priceFor(g), att: 0, done: false, ok: false, ans: { g: null, c: null }, guide: 'none' };
+  setFeedback(null);
+  $('#ansW').value = ''; $('#ansP').value = '';
+}
+function guideSegs(q, level) {
+  const g = q.g, c = q.c;
+  if (level === 'none') return [];
+  if (q.type === 1) return level === 'part' ? [[g, 0, g, c]] : [[g, 0, g, c], [g, c, 0, c]];
+  return level === 'part' ? [[0, c, g, c]] : [[0, c, g, c], [g, c, g, 0]];
+}
+function renderPractice() {
+  const pr = P(), q = pr.q;
+  const kg = fmtKg(q.g), pz = fmtPrice(q.c);
+  const idx = Math.min(Q_TOTAL - 1, pr.answered);
+  const pairStart = !q.done && (idx === 0 || idx === 2);
+  $('#qIntro').hidden = !pairStart;
+  if (pairStart) $('#qIntro').innerHTML = rich(T(idx === 0 ? 'p.intro.wp' : 'p.intro.pw'));
+  $('#qText').innerHTML = rich(q.type === 1 ? T('p.q.wp', { kg }) : T('p.q.pw', { price: pz }));
+  $('#qHelp').textContent = q.type === 1 ? T('p.help.wp') : T('p.help.pw');
+  if (q.done) $('#qHelp').textContent = pr.answered >= Q_TOTAL ? T('p.help.last') : T('p.help.next');
+  $('#wField').hidden = q.type !== 2; $('#pField').hidden = q.type !== 1;
+  $('#ansW').disabled = q.done; $('#ansP').disabled = q.done;
+  pracG.locked = q.done;
+  if (pracG.lineMode === 'off') pracG.setLine('on');
+  pracG.o.dimPoints = true;
+  pracG.setPoints(cupPoints());
+  pracG.setMarks(q.type === 1 ? [{ axis: 'x', g: q.g, label: kg }] : [{ axis: 'y', c: q.c, label: pz }]);
+  pracG.setGuides(guideSegs(q, q.guide));
+  pracG.setHandle({ mode: q.type === 1 ? 'y' : 'x', g: q.ans.g, c: q.ans.c });
+  const hit = pracG.hit;
+  hit.setAttribute('role', 'slider'); hit.removeAttribute('aria-roledescription');
+  const isP = q.type === 1, v = isP ? q.ans.c : q.ans.g;
+  hit.setAttribute('aria-label', isP ? T('p.aria.price') : T('p.aria.weight'));
+  hit.setAttribute('aria-valuemin', 0); hit.setAttribute('aria-valuemax', isP ? Y_MAX : X_MAX);
+  hit.setAttribute('aria-valuenow', v == null ? 0 : v);
+  hit.setAttribute('aria-valuetext', v == null ? T('p.aria.notSet') : (isP ? fmtPrice(v) : fmtKg(v)));
+  $('#checkBtn').hidden = q.done; $('#nextQBtn').hidden = !q.done;
+  $('#nextQBtn').textContent = pr.answered >= Q_TOTAL ? T('p.btn.results') : T('p.btn.next');
+  $('#qNum').textContent = T('p.qnum', { n: Math.min(Q_TOTAL, pr.answered + (q.done ? 0 : 1)), total: Q_TOTAL });
+  $('#qCorrect').textContent = T('p.correct', { n: pr.correct });
+}
+function writeInputs() {
+  const a = P().q.ans;
+  if (a.g != null) $('#ansW').value = (a.g / 1000).toFixed(3);
+  if (a.c != null) $('#ansP').value = (a.c / 100).toFixed(2);
+}
+function parseField(which) {
+  const raw = (which === 'w' ? $('#ansW') : $('#ansP')).value.replace(/kg|\$|\s|,/gi, '');
+  if (raw === '') return { empty: true };
+  if (!/^\d*\.?\d*$/.test(raw) || raw === '.') return { err: true };
+  const v = Number(raw);
+  if (which === 'w') { if (v > 1) return { err: true }; return { v: Math.round(v * 1000) }; }
+  if (v > 35) return { err: true }; return { v: Math.round(v * 100) };
+}
+function onTyped(which) {
+  const q = P().q; if (q.done) return;
+  const r = parseField(which);
+  const key = which === 'w' ? 'g' : 'c';
+  q.ans[key] = r.v != null ? r.v : null;
+  renderPractice();
+}
+function setAnswerFromGraph(g, c, phase) {
+  const q = P().q; if (q.done) return;
+  if (q.type === 1) q.ans.c = c; else q.ans.g = g;
+  writeInputs(); renderPractice();
+}
+function practiceKey(e) {
+  const q = P().q;
+  if (e.key === 'Enter') { e.preventDefault(); if (!q.done) check(); return; }
+  const dirs = { ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowRight: [1, 0], ArrowLeft: [-1, 0] };
+  const d = dirs[e.key]; if (!d || q.done) return;
+  e.preventDefault();
+  const big = e.shiftKey;
+  const sg = big ? 100 : 20, sc = big ? 500 : 100;
+  const a = q.ans, s = d[0] + d[1];
+  if (q.type === 1) a.c = clamp((a.c == null ? 0 : a.c) + s * sc, 0, Y_MAX);
+  else a.g = clamp((a.g == null ? 0 : a.g) + s * sg, 0, X_MAX);
+  writeInputs(); renderPractice();
+}
+function setFeedback(kind, text) {
+  const fb = $('#feedback');
+  if (!kind) { fb.innerHTML = ''; return; }
+  const ic = kind === 'ok' ? '✓' : kind === 'warn' ? '!' : 'i';
+  fb.innerHTML = `<div class="fb ${kind}"><span class="ic" aria-hidden="true">${ic}</span><span></span></div>`;
+  fb.querySelector('span:last-child').textContent = text;
+}
+function check() {
+  const pr = P(), q = pr.q; if (q.done) return;
+  // read typed boxes first
+  for (const w of (q.type === 1 ? ['p'] : ['w'])) {
+    const r = parseField(w);
+    if (r.err) { setFeedback('warn', w === 'w' ? T('p.fb.errW') : T('p.fb.errP')); return; }
+    if (r.v != null) q.ans[w === 'w' ? 'g' : 'c'] = r.v;
+  }
+  const a = q.ans;
+  const need = q.type === 1 ? a.c == null : a.g == null;
+  if (need) { setFeedback('info', T('p.fb.need')); return; }
+  const ok = q.type === 1 ? Math.abs(a.c - q.c) <= 100 : Math.abs(a.g - q.g) <= 20;
+  const kg = fmtKg(q.g), pz = fmtPrice(q.c);
+  if (ok) {
+    q.done = true; q.ok = true; q.guide = 'full'; pr.correct++; pr.answered++;
+    setFeedback('ok', q.type === 1 ? T('p.fb.okWP', { kg, price: pz }) : T('p.fb.okPW', { kg, price: pz }));
+    snapAnswer();
+  } else if (q.att === 0) {
+    q.att = 1; q.guide = 'part';
+    setFeedback('warn', q.type === 1 ? T('p.fb.hintWP', { kg }) : T('p.fb.hintPW', { price: pz }));
+    renderPractice();
+  } else {
+    q.done = true; q.ok = false; q.guide = 'full'; pr.answered++;
+    setFeedback('info', q.type === 1 ? T('p.fb.showWP', { kg, price: pz }) : T('p.fb.showPW', { kg, price: pz }));
+    snapAnswer();
+  }
+  $('#nextQBtn').hidden = !q.done; $('#checkBtn').hidden = q.done;
+  if (q.done) $('#nextQBtn').focus({ preventScroll: true });
+}
+function snapAnswer() {
+  const q = P().q, a = q.ans;
+  const to = { g: q.g, c: q.c };
+  const from = { g: a.g == null ? to.g : a.g, c: a.c == null ? to.c : a.c };
+  const useG = q.type !== 1, useC = q.type !== 2;
+  const finish = () => { if (useG) a.g = to.g; if (useC) a.c = to.c; writeInputs(); renderPractice(); };
+  if (RM.matches) { finish(); return; }
+  const t0 = performance.now();
+  const step = now => {
+    const k = Math.min(1, (now - t0) / 300), e = 1 - Math.pow(1 - k, 3);
+    if (useG) a.g = Math.round(from.g + (to.g - from.g) * e);
+    if (useC) a.c = Math.round(from.c + (to.c - from.c) * e);
+    writeInputs(); renderPractice();
+    if (k < 1) requestAnimationFrame(step); else finish();
+  };
+  requestAnimationFrame(step);
+}
+function nextQuestion() {
+  const pr = P();
+  if (pr.answered >= Q_TOTAL) { go('summary'); return; }
+  newQuestion(); renderPractice();
+  pracG.hit.focus({ preventScroll: true });
+}
+
+/* =====================================================================
+   ui (navigation, top bar, start-up)
+   ===================================================================== */
+const SCREENS = { title: '#scr-title', welcome: '#scr-welcome', shop: '#scr-shop', graph: '#scr-graph', practice: '#scr-practice', summary: '#scr-summary', end: '#scr-end' };
+const HEADINGS = { title: '#titleH', welcome: '#welcomeH', shop: '#shopH', graph: '#graphH', practice: '#pracH', summary: '#sumH', end: '#endH' };
+const NOBAR = ['title', 'welcome', 'end'];
+function go(stage) {
+  pourStop(); sauceStop(); dropHeld(); hideBubble(); if (flying.length) settleAll();
+  if (stage === 'graph') S.unlocked = Math.max(S.unlocked, 2);
+  if (stage === 'practice') S.unlocked = Math.max(S.unlocked, 3);
+  if (stage === 'summary') S.unlocked = Math.max(S.unlocked, 4);
+  S.stage = stage;
+  for (const k in SCREENS) $(SCREENS[k]).hidden = k !== stage;
+  $('#topbar').hidden = NOBAR.includes(stage);
+  renderTopbar();
+  if (stage === 'shop') { renderShop(); renderPanel(); drawCup(); drawLCD(); }
+  if (stage === 'graph') renderGraphScreen();
+  if (stage === 'practice') { if (!P().q) newQuestion(); renderPractice(); pracG.resize(true); renderPractice(); }
+  if (stage === 'summary') renderSummary();
+  window.scrollTo(0, 0);
+  $(HEADINGS[stage]).focus({ preventScroll: true });
+}
+function renderSummary() {
+  const r = S.rule, pr = P();
+  $('#sumRule').innerHTML = rich(T('summary.rule', { base: (r.baseC / 100).toFixed(2), rate: r.rate }));
+  $('#sumRows').innerHTML = S.cups.map(p => `<div class="rc-row"><span>${esc(T('receipt.cup', { n: p.n }))}</span><span class="tw">${fmtKg(p.g)}</span><span class="tp">${fmtPrice(p.c)}</span></div>`).join('');
+  $('#sumCups').textContent = S.cups.length;
+  $('#sumCorrect').textContent = T('summary.score', { n: pr.correct, total: Q_TOTAL });
+}
+function renderTopbar() {
+  const order = ['shop', 'graph', 'practice', 'summary'];
+  $$('.step').forEach(b => {
+    const i = order.indexOf(b.dataset.go);
+    b.disabled = i + 1 > S.unlocked;
+    if (b.dataset.go === S.stage) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
+  });
+  $('#cupCount').textContent = T('cups.count', { n: S.cups.length, max: MAX_CUPS });
+  $('#cupCount').hidden = S.stage !== 'shop';
+}
+function resetAll(rule) {
+  clearTareTimers(); stopFlying(); regBusy = false;
+  if (S && S.cur && S.cur.sauceOn) sauceStop();
+  S = freshState(rule);
+  S.cur = emptyCup(); nozDx = 0;
+  miniG.setPoints([]); fullG.setPoints([]); pracG.setPoints([]);
+  fullG.setLine('off'); fullG.setAnn([]); fullG.setGuides([]); fullG.setMarks([]); fullG.setProbe(false); pracG.setLine('off'); pracG.setGuides([]); pracG.setMarks([]); pracG.setHandle(null); pracG.setHover(null);
+  renderReceipt(false); drawCup(); drawLCD(); setFeedback(null); renderHeld();
+  const cg = $('#cupG'); cg.classList.remove('away-left', 'away-right');
+}
+
+let miniG, fullG, pracG;
+function applyText() {
+  $$('[data-t]').forEach(el => { const v = T(el.dataset.t); if (el instanceof SVGElement) el.textContent = plain(v); else el.innerHTML = rich(v); });
+  $$('[data-ta]').forEach(el => el.dataset.ta.split(';').forEach(p => { const [a, k] = p.split(':'); el.setAttribute(a, plain(T(k))); }));
+}
+function init() {
+  applyText();
+  S = freshState();
+  document.documentElement.style.setProperty('--tongs-open', tongsCursor(true));
+  document.documentElement.style.setProperty('--tongs-closed', tongsCursor(false));
+  buildTubs();
+  miniG = new Graph($('#miniHost'), { mini: true });
+  fullG = new Graph($('#fullHost'), { symbols: true, probe: true });
+  pracG = new Graph($('#pracHost'), { interactive: true, hover: true, symbols: true, dimPoints: true });
+  pracG.onSet = setAnswerFromGraph; pracG.onKey = practiceKey;
+  pracG.onHover = (g, c) => pracG.setHover(g, c);
+  fullG.onSet = (g, c, phase) => probeSet(g, false); fullG.onHover = g => { if (g != null) probeSet(g, false); }; fullG.onKey = probeKey;
+  renderReceipt(false);
+
+  $('#startBtn').addEventListener('click', () => go('welcome'));
+  $('#welcomeBtn').addEventListener('click', () => go('shop'));
+  $$('.step').forEach(b => b.addEventListener('click', () => go(b.dataset.go)));
+  $('#cupStack').addEventListener('click', placeCup);
+  $('#primary').addEventListener('click', primaryAction);
+  $('#stage').addEventListener('click', e => {
+    if (e.target.closest('#lever, #cupStack')) return;
+    if (S.held && S.held.kind === 'sauce') return;
+    if (!S.held) { if (e.target.closest('#cupHit') && S.cur.phase === 'tared') bubble('Pick a topping first.'); return; }
+    let x = CUP_CX, y = RIM_Y - 110;
+    if (e.detail !== 0) { const rc = $('#stage').getBoundingClientRect(); const k = 420 / rc.width; x = (e.clientX - rc.left) * k; y = (e.clientY - rc.top) * k; }
+    release(x, y);
+  });
+  $('#panelToggle').addEventListener('click', () => { S.panelOpen = !S.panelOpen; renderPanel(); });
+  NARROW.addEventListener ? NARROW.addEventListener('change', renderPanel) : NARROW.addListener(renderPanel);
+
+  // lever: hold to pour (pointer or Space/Enter)
+  const lever = $('#lever');
+  lever.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    if (leverBlock()) { bubble(leverBlock()); deny(lever); return; }
+    try { lever.setPointerCapture(e.pointerId); } catch (err) { }
+    pourStart();
+  });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => lever.addEventListener(t, () => pourStop()));
+  lever.addEventListener('keydown', e => {
+    if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); if (!e.repeat) pourStart(); }
+  });
+  lever.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); pourStop(); } });
+  lever.addEventListener('blur', () => pourStop());
+  lever.addEventListener('contextmenu', e => e.preventDefault());
+  lever.addEventListener('click', e => e.preventDefault());
+  window.addEventListener('blur', () => { pourStop(); sauceStop(); });
+
+  // cup: when a sauce jug is held, hold on the cup to pour (pointer or Space/Enter)
+  const cupHit = $('#cupHit');
+  cupHit.addEventListener('pointerdown', e => {
+    if (!S.held || S.held.kind !== 'sauce') return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    try { cupHit.setPointerCapture(e.pointerId); } catch (err) { }
+    sauceStart();
+  });
+  ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(t => cupHit.addEventListener(t, () => sauceStop()));
+  cupHit.addEventListener('keydown', e => {
+    if (S.held && S.held.kind === 'sauce' && (e.key === ' ' || e.key === 'Enter')) { e.preventDefault(); if (!e.repeat) sauceStart(); }
+  });
+  cupHit.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); sauceStop(); } });
+  cupHit.addEventListener('contextmenu', e => e.preventDefault());
+
+  // tongs: follow the pointer, drag from a tub to the cup, put back on tap elsewhere
+  document.addEventListener('pointermove', e => {
+    lastXY = { x: e.clientX, y: e.clientY };
+    if (S.held && S.held.how === 'mouse') moveFollow(e.clientX, e.clientY);
+    if (dragFrom && !S.held && (e.buttons & 1) && Math.hypot(e.clientX - dragFrom.x, e.clientY - dragFrom.y) > 12 && Math.abs(e.clientY - dragFrom.y) > Math.abs(e.clientX - dragFrom.x)) {
+      pickTopping(dragFrom.id, 'mouse'); dragFrom.dragging = true;
+    }
+  });
+  document.addEventListener('pointerup', e => {
+    if (dragFrom && dragFrom.dragging && S.held && S.held.kind !== 'sauce') {
+      const el = document.elementFromPoint(e.clientX, e.clientY);
+      if (el && el.closest('#stage') && !el.closest('#lever, #cupStack')) { const rc = $('#stage').getBoundingClientRect(); const k = 420 / rc.width; release((e.clientX - rc.left) * k, (e.clientY - rc.top) * k); }
+      else dropHeld();
+    }
+    dragFrom = null;
+  });
+  document.addEventListener('pointerdown', e => {
+    lastPointerType = e.pointerType || 'mouse';
+    if (S.held && !e.target.closest('.tub, #stage, .scrollbtn, #tubs')) dropHeld();
+  }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.held) { const id = S.held.id; dropHeld(); announce(T('sr.putBack')); const t = document.querySelector(`.tub[data-id="${id}"]`); if (t) t.focus(); } });
+
+  // graph screen
+  $('#drawLineBtn').addEventListener('click', drawTheLine);
+  $('#gNext').addEventListener('click', () => gGo(S.gStep + 1));
+  $('#gBack').addEventListener('click', () => gGo(S.gStep - 1));
+  $('#toPracticeBtn').addEventListener('click', () => go('practice'));
+
+  // practice
+  $('#ansW').addEventListener('input', () => onTyped('w'));
+  $('#ansP').addEventListener('input', () => onTyped('p'));
+  ['#ansW', '#ansP'].forEach(s => $(s).addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); check(); } }));
+  $('#checkBtn').addEventListener('click', check);
+  $('#nextQBtn').addEventListener('click', nextQuestion);
+  $('#finishBtn').addEventListener('click', () => go('summary'));
+
+  // summary and end
+  $('#sumBtn').addEventListener('click', () => go('end'));
+  $('#againBtn').addEventListener('click', () => { resetAll(newRule(S.rule)); go('shop'); });
+
+  // debug
+  window.addEventListener('hashchange', debugToggle); debugToggle(); debugBind();
+}
+
+/* =====================================================================
+   debug (#debug only)
+   ===================================================================== */
+function debugToggle() { $('#debug').hidden = !DEBUG(); debugRender(); }
+function debugRender() {
+  if (!S || !DEBUG()) return;
+  const r = S.rule;
+  $('#dbgRule').textContent = `Rule this visit: price = ${fmtPrice(r.baseC)} + $${r.rate} per kg x net weight`;
+  const c = S.cur;
+  $('#dbgCur').textContent = `Current cup: phase ${c.phase}; cup ${fmtKg(c.cupG)} (tared automatically, not counted); yoghurt ${fmtKg(Math.round(c.yog))} + toppings ${fmtKg(topsG())} (${c.tops.length} pieces landed, ${c.grabs} grabs) + sauce ${fmtKg(sauceG())} = net ${fmtKg(netG())}`;
+  $('#dbgLog').textContent = S.cups.map(p => {
+    const indep = Math.round(Number(((r.baseC / 100) + r.rate * (p.g / 1000)).toFixed(6)) * 100 + 1e-6);
+    const sg = p.sauceG || 0; return `Cup ${p.n}: yog ${p.yogG} g + top ${p.topG} g + sauce ${sg} g = ${p.yogG + p.topG + sg} g; recorded ${p.g} g ${p.yogG + p.topG + sg === p.g ? 'OK' : 'MISMATCH'}; price ${fmtPrice(p.c)}; check ${fmtPrice(indep)} ${indep === p.c ? 'OK' : 'MISMATCH'}`;
+  }).join('\n');
+}
+function debugBind() {
+  $('#dbgApply').addEventListener('click', () => {
+    const base = Math.round(Number($('#dbgBase').value) * 100), rate = clamp(Math.round(Number($('#dbgRate').value) || 20), 15, 30);
+    resetAll({ baseC: base, rate }); go('shop'); debugRender();
+  });
+  $('#dbgSetYog').addEventListener('click', () => {
+    const c = S.cur; if (c.phase !== 'tared') { $('#dbgCur').textContent = 'Wait until the scale shows Ready.'; return; }
+    c.yog = clamp(Math.round(Number($('#dbgYog').value) || 0), 0, Math.min(YOG_MAX, NET_MAX - topsG() - sauceG()));
+    drawCup(); drawLCD(); renderShop();
+  });
+  $('#dbgQuick').addEventListener('click', () => {
+    if (S.cur.phase !== 'empty') return;
+    const targets = [180, 450, 740];
+    while (S.cups.length < MAX_CUPS) {
+      const g = targets[S.cups.length] + randInt(-15, 15);
+      const top = randInt(0, 40);
+      S.cups.push({ n: S.cups.length + 1, g, c: priceFor(g), cupG: CUP_G, yogG: g - top, topG: top, sauceG: 0, scoops: 0 });
+    }
+    S.unlocked = Math.max(S.unlocked, 2);
+    updateCupGraphs(-1); renderReceipt(false); renderShop(); renderTopbar(); debugRender();
+  });
+  $('#dbgTest').addEventListener('click', () => {
+    const r = S.rule; const lines = [];
+    for (let i = 0; i < 10; i++) {
+      const g = randInt(100, 900);
+      const p = priceFor(g);
+      const indep = Math.round(Number(((r.baseC / 100) + r.rate * (g / 1000)).toFixed(6)) * 100 + 1e-6);
+      lines.push(`${fmtKg(g)} -> ${fmtPrice(p)} (check ${fmtPrice(indep)}) ${p === indep ? 'OK' : 'MISMATCH'}`);
+    }
+    $('#dbgLog').textContent = 'Self-test:\n' + lines.join('\n');
+  });
+}
+
+init();
+</script>
+
+
+
+</body></html>
